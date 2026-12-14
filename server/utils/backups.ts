@@ -1,4 +1,7 @@
 import { join, isAbsolute, normalize } from 'node:path'
+import { createReadStream } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { Readable } from 'node:stream'
 import { createError } from 'h3'
 import { encrypt, decrypt } from '../../lib/crypto.ts'
 import { JOB_REFUSALS, type JobRefusal } from '../../lib/jobRefusals.ts'
@@ -425,7 +428,7 @@ export async function uploadToWebdav(
   username: string,
   password: string,
   destPath: string,
-  body: Uint8Array,
+  srcFile: string,
 ): Promise<void> {
   const base = host.replace(/\/+$/, '')
   const filesRoot = `${base}/remote.php/dav/files/${encodeURIComponent(username)}`
@@ -446,13 +449,20 @@ export async function uploadToWebdav(
     }
   }
 
+  // Streamed from disk, never read into memory. The length is sent up front:
+  // without it the body goes out chunked, which some Nextcloud/PHP setups
+  // silently store as an empty file.
+  const { size } = await stat(srcFile)
   const url = filesRoot + '/' + segments.map(encodeURIComponent).join('/')
-  const res = await fetch(url, {
+  // `duplex` is required by Node for a stream body but missing from the DOM type.
+  const init: RequestInit & { duplex: 'half' } = {
     method: 'PUT',
-    headers: { Authorization: authz },
-    body: new Uint8Array(body),
+    headers: { Authorization: authz, 'Content-Length': String(size) },
+    body: Readable.toWeb(createReadStream(srcFile)) as ReadableStream<Uint8Array>,
+    duplex: 'half',
     signal: AbortSignal.timeout(30_000),
-  })
+  }
+  const res = await fetch(url, init)
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}`)
   }

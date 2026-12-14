@@ -26,7 +26,8 @@ import type { TargetRecord } from '../../lib/store.ts'
 export interface TargetDriver {
   test(): Promise<TestResult>
   browse(path: string): Promise<BrowseResult>
-  upload(destPath: string, bytes: Uint8Array): Promise<void>
+  /** Copy the archive at `srcFile` (a local path) to `destPath`, streamed from disk. */
+  upload(destPath: string, srcFile: string): Promise<void>
   list(dirPath: string): Promise<string[]>
   delete(filePath: string): Promise<void>
 }
@@ -58,9 +59,7 @@ function localDriver(spec: TargetSpec): TargetDriver {
     async browse(path: string) {
       return browseLocalDir(base, path)
     },
-    async upload(destPath: string, bytes: Uint8Array) {
-      uploadLocalFile(base, destPath, bytes)
-    },
+    upload: (destPath: string, srcFile: string) => uploadLocalFile(base, destPath, srcFile),
     async list(dirPath: string) {
       return listLocalFiles(base, dirPath)
     },
@@ -75,8 +74,8 @@ function webdavDriver(spec: TargetSpec): TargetDriver {
   return {
     test: () => testWebdav(host, username, password),
     browse: (path: string) => browseWebdav(host, username, password, path),
-    upload: (destPath: string, bytes: Uint8Array) =>
-      uploadToWebdav(host, username, password, destPath, bytes),
+    upload: (destPath: string, srcFile: string) =>
+      uploadToWebdav(host, username, password, destPath, srcFile),
     list: (dirPath: string) => listWebdav(host, username, password, dirPath),
     delete: (filePath: string) => deleteWebdav(host, username, password, filePath),
   }

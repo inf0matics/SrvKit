@@ -1,7 +1,9 @@
 import { test, before, after, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { Readable, Writable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -14,7 +16,7 @@ process.env.BACKUP_SOURCES_DIR = join(base, 'sources')
 process.env.DOCKER_SOCKET = socketPath
 
 const {
-  parseDockerFrames,
+  DockerDemux,
   listRunningContainers,
   pgDump,
   mysqlDump,
@@ -24,6 +26,9 @@ const {
 const { store } = await import('../../server/utils/srvkit.ts')
 const { encryptPassword } = await import('../../server/utils/backups.ts')
 const { runBackup } = await import('../../server/utils/runner.ts')
+
+/** Where the dump tests write their output. */
+const out = () => join(base, 'dump.sql')
 
 // A Docker frame: [streamType, 0,0,0, size(uint32 BE)] + payload.
 function frame(type: number, payload: string): Buffer {
@@ -128,18 +133,42 @@ after(async () => {
   rmSync(base, { recursive: true, force: true })
 })
 
-test('parseDockerFrames splits stdout and stderr', () => {
+/** Feed `chunks` through a DockerDemux; return stdout, stderr and the byte count. */
+async function demux(chunks: Buffer[]) {
+  const d = new DockerDemux()
+  const out: Buffer[] = []
+  const sink = new Writable({
+    write(c: Buffer, _e, done) {
+      out.push(c)
+      done()
+    },
+  })
+  await pipeline(Readable.from(chunks), d, sink)
+  return { stdout: Buffer.concat(out).toString(), stderr: d.stderr.toString(), bytes: d.stdoutBytes }
+}
+
+test('DockerDemux splits stdout and stderr', async () => {
   const buf = Buffer.concat([frame(1, 'hello '), frame(2, 'oops'), frame(1, 'world')])
-  const { stdout, stderr } = parseDockerFrames(buf)
-  assert.equal(stdout.toString(), 'hello world')
-  assert.equal(stderr.toString(), 'oops')
+  const { stdout, stderr, bytes } = await demux([buf])
+  assert.equal(stdout, 'hello world')
+  assert.equal(stderr, 'oops')
+  assert.equal(bytes, 'hello world'.length)
 })
 
-test('parseDockerFrames ignores a truncated trailing frame', () => {
-  const good = frame(1, 'ok')
-  const truncated = good.subarray(0, good.length - 1)
-  const { stdout } = parseDockerFrames(Buffer.concat([good, truncated]))
-  assert.equal(stdout.toString(), 'ok')
+test('DockerDemux reassembles frames split at any byte, header included', async () => {
+  const buf = Buffer.concat([frame(1, 'hello '), frame(2, 'oops'), frame(0, ''), frame(1, 'world')])
+  // One byte per chunk: every header and payload is cut at every position.
+  const bytewise = [...buf].map((b) => Buffer.from([b]))
+  const { stdout, stderr } = await demux(bytewise)
+  assert.equal(stdout, 'hello world')
+  assert.equal(stderr, 'oops')
+})
+
+test('DockerDemux keeps only the tail of a huge stderr', async () => {
+  const noise = 'x'.repeat(40_000)
+  const { stderr } = await demux([frame(2, noise), frame(2, 'FATAL: the real reason')])
+  assert.ok(stderr.length <= 16 * 1024)
+  assert.match(stderr, /FATAL: the real reason$/)
 })
 
 test('dockerAvailable is true when the socket exists', () => {
@@ -154,14 +183,15 @@ test('listRunningContainers strips the leading slash from names', async () => {
   )
 })
 
-test('pgDump returns the SQL dump from stdout', async () => {
-  const dump = await pgDump({ container: 'pg', database: 'app', user: 'u', password: 'p' })
-  assert.equal(dump.toString(), 'DUMP for pg')
+test('pgDump streams the SQL dump into the output file', async () => {
+  const bytes = await pgDump({ container: 'pg', database: 'app', user: 'u', password: 'p' }, out())
+  assert.equal(readFileSync(out(), 'utf8'), 'DUMP for pg')
+  assert.equal(bytes, 'DUMP for pg'.length)
 })
 
 test('pgDump throws on a non-zero exit with stderr detail', async () => {
   await assert.rejects(
-    () => pgDump({ container: 'bad', database: 'app', user: 'u', password: 'p' }),
+    () => pgDump({ container: 'bad', database: 'app', user: 'u', password: 'p' }, out()),
     /pg_dump exited 1.*password authentication failed/,
   )
 })
@@ -181,24 +211,20 @@ test('resolveDumpBinary returns null when neither binary exists', async () => {
 })
 
 test('mysqlDump uses mariadb-dump on MariaDB >= 11', async () => {
-  const dump = await mysqlDump({
-    container: 'mariadb11',
-    database: 'app',
-    user: 'root',
-    password: 'sik',
-  })
-  assert.equal(dump.toString(), 'DUMP for mariadb11')
+  await mysqlDump(
+    { container: 'mariadb11', database: 'app', user: 'root', password: 'sik' },
+    out(),
+  )
+  assert.equal(readFileSync(out(), 'utf8'), 'DUMP for mariadb11')
   assert.deepEqual(lastExec().Cmd, ['/usr/bin/mariadb-dump', '-u', 'root', 'app'])
 })
 
 test('mysqlDump falls back to mysqldump with the password in MYSQL_PWD', async () => {
-  const dump = await mysqlDump({
-    container: 'mysql8',
-    database: 'app',
-    user: 'root',
-    password: 'sik',
-  })
-  assert.equal(dump.toString(), 'DUMP for mysql8')
+  await mysqlDump(
+    { container: 'mysql8', database: 'app', user: 'root', password: 'sik' },
+    out(),
+  )
+  assert.equal(readFileSync(out(), 'utf8'), 'DUMP for mysql8')
   assert.deepEqual(lastExec().Cmd, ['/usr/bin/mysqldump', '-u', 'root', 'app'])
   assert.deepEqual(lastExec().Env, ['MYSQL_PWD=sik'])
 })
@@ -206,7 +232,7 @@ test('mysqlDump falls back to mysqldump with the password in MYSQL_PWD', async (
 test('mysqlDump names both candidates when the container has neither', async () => {
   await assert.rejects(
     () =>
-      mysqlDump({ container: 'nodump', database: 'app', user: 'root', password: 'p' }),
+      mysqlDump({ container: 'nodump', database: 'app', user: 'root', password: 'p' }, out()),
     /No dump binary found in container nodump \(looked for mariadb-dump, mysqldump\)/,
   )
   // Only the probe ran — no dump was attempted against a missing binary.
@@ -215,9 +241,9 @@ test('mysqlDump names both candidates when the container has neither', async () 
 
 test('mysqlDump re-resolves the binary on every run (image upgrade needs no reconfig)', async () => {
   const opts = { container: 'upgrading', database: 'app', user: 'root', password: 'p' }
-  await mysqlDump(opts)
+  await mysqlDump(opts, out())
   assert.deepEqual(lastExec().Cmd, ['/usr/bin/mysqldump', '-u', 'root', 'app'])
-  await mysqlDump(opts)
+  await mysqlDump(opts, out())
   assert.deepEqual(lastExec().Cmd, ['/usr/bin/mariadb-dump', '-u', 'root', 'app'])
 })
 

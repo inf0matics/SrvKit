@@ -1,13 +1,6 @@
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  readFileSync,
-  writeFileSync,
-  rmSync,
-  mkdtempSync,
-  existsSync,
-  statSync,
-} from 'node:fs'
+import { rmSync, mkdtempSync, existsSync, statSync } from 'node:fs'
 import { store } from './srvkit.ts'
 import { archiveFilename, decryptPassword, sourcesDir } from './backups.ts'
 import { driverForTarget, type TargetDriver } from './target-driver.ts'
@@ -149,17 +142,17 @@ export async function runBackup(jobId: string): Promise<void> {
         user: job.dbUser,
         password: decryptPassword(job.dbPassword),
       }
-      let dump: Buffer
+      // Streamed straight to disk: a dump can be many times larger than the
+      // memory the container is given.
+      const sqlPath = join(work, sqlName)
       try {
-        dump = isMysql ? await mysqlDump(opts) : await pgDump(opts)
+        bytes = isMysql ? await mysqlDump(opts, sqlPath) : await pgDump(opts, sqlPath)
       } catch (e) {
         // The mysql message already names the resolved binary (or that none was found).
         return fail(`${isMysql ? 'Dump' : 'pg_dump'} failed: ${(e as Error).message}`)
       }
-      bytes = dump.length
       if (bytes === 0) return fail(EMPTY, 0)
       try {
-        writeFileSync(join(work, sqlName), dump)
         await createFileArchive(work, sqlName, tarPath)
       } catch (e) {
         return fail(`Archive failed: ${(e as Error).message}`)
@@ -177,11 +170,10 @@ export async function runBackup(jobId: string): Promise<void> {
 
     // 2. Upload.
     try {
-      const body = readFileSync(tarPath)
       const dir = [target.rootDir, job.subdirectory].filter(Boolean).join('/')
       const filename = archiveFilename(job.name, job.dateSuffix, job.timeSuffix)
       const driver = driverForTarget(target)
-      await driver.upload((dir ? dir + '/' : '') + filename, body)
+      await driver.upload((dir ? dir + '/' : '') + filename, tarPath)
       // Record the good backup before cleaning up: a crash during retention
       // must not lose the record of an archive that is already safely written.
       await finish({ at, status: 'success', error: null, bytes })

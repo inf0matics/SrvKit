@@ -1,5 +1,7 @@
-import { request as httpRequest } from 'node:http'
-import { existsSync } from 'node:fs'
+import { request as httpRequest, type IncomingMessage } from 'node:http'
+import { existsSync, createWriteStream } from 'node:fs'
+import { Transform, Writable, type TransformCallback } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 
 // Minimal Docker Engine API client over the mounted unix socket. Used to list
 // running containers and run a database dump inside one of them — no docker CLI needed.
@@ -17,11 +19,11 @@ interface DockerResponse {
   body: Buffer
 }
 
-function dockerRequest(
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<DockerResponse> {
+/**
+ * Send a request and resolve with the response stream, unread. Large bodies
+ * (a database dump) must be piped from here, never collected.
+ */
+function dockerStream(method: string, path: string, body?: unknown): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body))
     const req = httpRequest(
@@ -34,18 +36,24 @@ function dockerRequest(
           ...(payload ? { 'content-length': payload.length } : {}),
         },
       },
-      (res) => {
-        const chunks: Buffer[] = []
-        res.on('data', (c: Buffer) => chunks.push(c))
-        res.on('end', () =>
-          resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks) }),
-        )
-      },
+      resolve,
     )
     req.on('error', reject)
     if (payload) req.write(payload)
     req.end()
   })
+}
+
+/** Send a request and collect its (small) response body. */
+async function dockerRequest(
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<DockerResponse> {
+  const res = await dockerStream(method, path, body)
+  const chunks: Buffer[] = []
+  for await (const c of res) chunks.push(c as Buffer)
+  return { status: res.statusCode ?? 0, body: Buffer.concat(chunks) }
 }
 
 async function dockerJson<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -118,27 +126,68 @@ export async function inspectContainer(
   return { state: j.State?.Status ?? '', finishedAt: j.State?.FinishedAt ?? null }
 }
 
+/** How much of a command's stderr is kept for its error message. */
+const STDERR_LIMIT = 16 * 1024
+
 /**
- * Demultiplex a Docker attach stream (Tty=false). Each frame is an 8-byte
- * header [streamType, 0,0,0, size(uint32 BE)] followed by `size` payload bytes.
- * streamType 2 = stderr, anything else (0/1) = stdout.
+ * Demultiplex a Docker attach stream (Tty=false) as it arrives. Each frame is
+ * an 8-byte header [streamType, 0,0,0, size(uint32 BE)] followed by `size`
+ * payload bytes; streamType 2 = stderr, anything else (0/1) = stdout. Stdout
+ * passes straight through — payloads are forwarded piece by piece, never
+ * gathered into a frame, so memory stays flat however large the output is.
+ * Stderr is kept on the side (its tail, capped) for the error message.
  */
-export function parseDockerFrames(buf: Buffer): { stdout: Buffer; stderr: Buffer } {
-  const out: Buffer[] = []
-  const err: Buffer[] = []
-  let i = 0
-  while (i + 8 <= buf.length) {
-    const type = buf[i]
-    const size = buf.readUInt32BE(i + 4)
-    const start = i + 8
-    const end = start + size
-    if (end > buf.length) break // truncated frame
-    const payload = buf.subarray(start, end)
-    if (type === 2) err.push(payload)
-    else out.push(payload)
-    i = end
+export class DockerDemux extends Transform {
+  private readonly header = Buffer.alloc(8)
+  private headerLen = 0
+  private remaining = 0
+  private streamType = 0
+  private errChunks: Buffer[] = []
+  private errLen = 0
+  /** Stdout bytes passed through so far. */
+  stdoutBytes = 0
+
+  /** The tail of what the command wrote to stderr. */
+  get stderr(): Buffer {
+    return Buffer.concat(this.errChunks)
   }
-  return { stdout: Buffer.concat(out), stderr: Buffer.concat(err) }
+
+  override _transform(chunk: Buffer, _enc: BufferEncoding, done: TransformCallback): void {
+    let i = 0
+    while (i < chunk.length) {
+      if (this.remaining === 0) {
+        const n = Math.min(8 - this.headerLen, chunk.length - i)
+        chunk.copy(this.header, this.headerLen, i, i + n)
+        this.headerLen += n
+        i += n
+        if (this.headerLen < 8) break
+        this.headerLen = 0
+        this.streamType = this.header[0]!
+        this.remaining = this.header.readUInt32BE(4)
+        continue
+      }
+      const n = Math.min(this.remaining, chunk.length - i)
+      const payload = chunk.subarray(i, i + n)
+      this.remaining -= n
+      i += n
+      if (this.streamType === 2) this.keepStderr(payload)
+      else {
+        this.stdoutBytes += n
+        this.push(payload)
+      }
+    }
+    done()
+  }
+
+  private keepStderr(payload: Buffer): void {
+    this.errChunks.push(Buffer.from(payload))
+    this.errLen += payload.length
+    if (this.errLen > STDERR_LIMIT) {
+      const tail = Buffer.concat(this.errChunks).subarray(-STDERR_LIMIT)
+      this.errChunks = [tail]
+      this.errLen = tail.length
+    }
+  }
 }
 
 export interface DumpOptions {
@@ -149,17 +198,20 @@ export interface DumpOptions {
 }
 
 /**
- * Run `cmd` inside `container` with `env` and capture stdout, stderr and the
- * exit code. Throws only on a missing container or a socket error — a non-zero
- * exit is reported, not thrown, so callers can treat it as a signal (the binary
- * probe below does). `label` names the tool in error messages.
+ * Run `cmd` inside `container` with `env`, piping its stdout into the stream
+ * `openSink` returns (with backpressure, so a slow disk never lets output pile
+ * up in memory). The sink is opened only once the command is running. Throws
+ * only on a missing container or a socket error — a non-zero exit is reported,
+ * not thrown, so callers can treat it as a signal (the binary probe below
+ * does). `label` names the tool in error messages.
  */
-async function execCapture(
+async function execInto(
   container: string,
   cmd: string[],
   env: string[],
   label: string,
-): Promise<{ stdout: Buffer; stderr: Buffer; exitCode: number }> {
+  openSink: () => Writable,
+): Promise<{ stdoutBytes: number; stderr: Buffer; exitCode: number }> {
   const created = await dockerJson<{ Id: string }>(
     'POST',
     `/containers/${encodeURIComponent(container)}/exec`,
@@ -167,46 +219,78 @@ async function execCapture(
   )
   const execId = created.Id
 
-  // Start it and read the multiplexed output stream.
-  const { status, body } = await dockerRequest('POST', `/exec/${execId}/start`, {
+  const res = await dockerStream('POST', `/exec/${execId}/start`, {
     Detach: false,
     Tty: false,
   })
+  const status = res.statusCode ?? 0
   if (status < 200 || status >= 300) {
+    res.resume()
     throw new Error(`${label} exec failed (HTTP ${status})`)
   }
-  const { stdout, stderr } = parseDockerFrames(body)
+  const demux = new DockerDemux()
+  await pipeline(res, demux, openSink())
 
   const info = await dockerJson<{ ExitCode: number | null }>('GET', `/exec/${execId}/json`)
-  return { stdout, stderr, exitCode: info.ExitCode ?? 0 }
+  return { stdoutBytes: demux.stdoutBytes, stderr: demux.stderr, exitCode: info.ExitCode ?? 0 }
+}
+
+/** Run a command whose output is small (a probe) and collect its stdout. */
+async function execCapture(
+  container: string,
+  cmd: string[],
+  env: string[],
+  label: string,
+): Promise<{ stdout: Buffer; exitCode: number }> {
+  const chunks: Buffer[] = []
+  const sink = new Writable({
+    write(chunk: Buffer, _enc, done) {
+      chunks.push(chunk)
+      done()
+    },
+  })
+  const { exitCode } = await execInto(container, cmd, env, label, () => sink)
+  return { stdout: Buffer.concat(chunks), exitCode }
 }
 
 /**
- * Run `cmd` inside `container` with `env`, returning stdout as a Buffer. Throws
- * on a missing container, a non-zero exit (with stderr), or a socket error.
- * `label` names the tool in error messages.
+ * Run a dump command inside `container` with `env`, streaming its stdout into
+ * `outFile`, and return the number of bytes written. Throws on a missing
+ * container, a non-zero exit (with stderr), or a socket error. `label` names
+ * the tool in error messages.
  */
 async function execDump(
   container: string,
   cmd: string[],
   env: string[],
   label: string,
-): Promise<Buffer> {
-  const { stdout, stderr, exitCode } = await execCapture(container, cmd, env, label)
+  outFile: string,
+): Promise<number> {
+  const { stdoutBytes, stderr, exitCode } = await execInto(
+    container,
+    cmd,
+    env,
+    label,
+    () => createWriteStream(outFile),
+  )
   if (exitCode !== 0) {
     const detail = stderr.toString('utf8').trim()
     throw new Error(`${label} exited ${exitCode}${detail ? `: ${detail}` : ''}`)
   }
-  return stdout
+  return stdoutBytes
 }
 
-/** Run `pg_dump` inside `container` and return the SQL dump (password via env). */
-export function pgDump(opts: DumpOptions): Promise<Buffer> {
+/**
+ * Run `pg_dump` inside `container`, streaming the SQL dump into `outFile`
+ * (password via env). Resolves with the dump's size in bytes.
+ */
+export function pgDump(opts: DumpOptions, outFile: string): Promise<number> {
   return execDump(
     opts.container,
     ['pg_dump', '-U', opts.user, opts.database],
     [`PGPASSWORD=${opts.password}`],
     'pg_dump',
+    outFile,
   )
 }
 
@@ -239,11 +323,12 @@ export async function resolveDumpBinary(
 }
 
 /**
- * Run the container's MySQL/MariaDB dump binary inside `container`. The password
- * goes via MYSQL_PWD (not `-p…`) so the command-line-password warning doesn't
+ * Run the container's MySQL/MariaDB dump binary inside `container`, streaming
+ * the dump into `outFile`; resolves with its size in bytes. The password goes
+ * via MYSQL_PWD (not `-p…`) so the command-line-password warning doesn't
  * pollute stdout — MariaDB's client tools read the same variable.
  */
-export async function mysqlDump(opts: DumpOptions): Promise<Buffer> {
+export async function mysqlDump(opts: DumpOptions, outFile: string): Promise<number> {
   const binary = await resolveDumpBinary(opts.container)
   if (!binary) {
     throw new Error(
@@ -256,5 +341,6 @@ export async function mysqlDump(opts: DumpOptions): Promise<Buffer> {
     [binary, '-u', opts.user, opts.database],
     [`MYSQL_PWD=${opts.password}`],
     binary.split('/').pop() || binary,
+    outFile,
   )
 }

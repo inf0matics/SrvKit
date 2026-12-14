@@ -2,6 +2,9 @@ import { test, beforeEach, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { randomBytes } from 'node:crypto'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 
 // Configure the environment before importing modules that read it.
@@ -22,6 +25,13 @@ after(() => {
   globalThis.fetch = realFetch
   rmSync(base, { recursive: true, force: true })
 })
+
+/** An archive on disk to upload, outside the targets directory. */
+function src(content: string): string {
+  const file = join(base, `src-${Math.random().toString(36).slice(2)}.tar.gz`)
+  writeFileSync(file, content)
+  return file
+}
 
 const local = (rootDir = '') => ({
   type: 'local',
@@ -68,7 +78,7 @@ test('local driver browses inside the base', async () => {
 })
 
 test('local driver uploads relative to the target root', async () => {
-  await driverFor(local('nas')).upload('nas/db/backup.tar.gz', Buffer.from('data'))
+  await driverFor(local('nas')).upload('nas/db/backup.tar.gz', src('data'))
   assert.equal(readFileSync(join(base, 'targets', 'nas/db/backup.tar.gz'), 'utf8'), 'data')
 })
 
@@ -103,11 +113,49 @@ test('nextcloud driver uploads with a PUT', async () => {
     calls.push(`${init.method} ${url}`)
     return new Response('', { status: 201 })
   }) as unknown as typeof fetch
-  await driverFor(nextcloud).upload('srvkit/db/backup.tar.gz', Buffer.from('data'))
+  await driverFor(nextcloud).upload('srvkit/db/backup.tar.gz', src('data'))
   assert.ok(calls.some((c) => c.startsWith('MKCOL')), 'creates parents')
   assert.ok(
     calls.some((c) => c === 'PUT https://nc.example.com/remote.php/dav/files/alice/srvkit/db/backup.tar.gz'),
   )
+})
+
+test('nextcloud driver streams the archive with its length, not chunked', async () => {
+  // A real server, not a fetch stub: what matters is what goes over the wire.
+  // Some Nextcloud/PHP setups store a chunked PUT body as an empty file.
+  const payload = randomBytes(3 * 1024 * 1024)
+  const file = join(base, 'big.tar.gz')
+  writeFileSync(file, payload)
+  let put: { length?: string; chunked: boolean; body: Buffer } | null = null
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', (c: Buffer) => chunks.push(c))
+    req.on('end', () => {
+      if (req.method === 'PUT') {
+        put = {
+          length: req.headers['content-length'],
+          chunked: req.headers['transfer-encoding'] === 'chunked',
+          body: Buffer.concat(chunks),
+        }
+      }
+      res.writeHead(201)
+      res.end()
+    })
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const { port } = server.address() as AddressInfo
+  try {
+    await driverFor({ ...nextcloud, host: `http://127.0.0.1:${port}` }).upload(
+      'srvkit/big.tar.gz',
+      file,
+    )
+  } finally {
+    server.close()
+  }
+  assert.ok(put, 'PUT arrived')
+  assert.equal(put!.length, String(payload.length))
+  assert.equal(put!.chunked, false)
+  assert.ok(put!.body.equals(payload), 'body arrives intact')
 })
 
 const listXml = `<d:multistatus xmlns:d="DAV:">

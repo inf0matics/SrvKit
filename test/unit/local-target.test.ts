@@ -27,6 +27,13 @@ function freshBase(): string {
   return mkdtempSync(join(tmpdir(), 'srvkit-localtarget-'))
 }
 
+/** An archive on disk to upload — kept outside any base under test. */
+function src(content: string): string {
+  const file = join(mkdtempSync(join(tmpdir(), 'srvkit-localtarget-src-')), 'archive.tar.gz')
+  writeFileSync(file, content)
+  return file
+}
+
 /* ---- path containment ---- */
 
 test('resolveInBase resolves a relative path under the base', () => {
@@ -133,32 +140,32 @@ test('browseLocalDir reports a missing folder', () => {
 
 /* ---- upload() ---- */
 
-test('uploadLocalFile writes the archive and creates missing parents', () => {
+test('uploadLocalFile writes the archive and creates missing parents', async () => {
   const base = freshBase()
-  uploadLocalFile(base, 'nas/db/backup.tar.gz', Buffer.from('payload'))
+  await uploadLocalFile(base, 'nas/db/backup.tar.gz', src('payload'))
   assert.equal(readFileSync(join(base, 'nas/db/backup.tar.gz'), 'utf8'), 'payload')
   rmSync(base, { recursive: true, force: true })
 })
 
-test('uploadLocalFile leaves no temporary file behind', () => {
+test('uploadLocalFile leaves no temporary file behind', async () => {
   const base = freshBase()
-  uploadLocalFile(base, 'dir/backup.tar.gz', Buffer.from('payload'))
+  await uploadLocalFile(base, 'dir/backup.tar.gz', src('payload'))
   assert.deepEqual(readdirSync(join(base, 'dir')), ['backup.tar.gz'])
   rmSync(base, { recursive: true, force: true })
 })
 
-test('uploadLocalFile overwrites an existing archive of the same name', () => {
+test('uploadLocalFile overwrites an existing archive of the same name', async () => {
   const base = freshBase()
-  uploadLocalFile(base, 'dir/backup.tar.gz', Buffer.from('old'))
-  uploadLocalFile(base, 'dir/backup.tar.gz', Buffer.from('new'))
+  await uploadLocalFile(base, 'dir/backup.tar.gz', src('old'))
+  await uploadLocalFile(base, 'dir/backup.tar.gz', src('new'))
   assert.equal(readFileSync(join(base, 'dir/backup.tar.gz'), 'utf8'), 'new')
   assert.deepEqual(readdirSync(join(base, 'dir')), ['backup.tar.gz'])
   rmSync(base, { recursive: true, force: true })
 })
 
-test('uploadLocalFile refuses a destination outside the base', () => {
+test('uploadLocalFile refuses a destination outside the base', async () => {
   const base = freshBase()
-  assert.throws(() => uploadLocalFile(base, '../escape.tar.gz', Buffer.from('x')), /outside/i)
+  await assert.rejects(() => uploadLocalFile(base, '../escape.tar.gz', src('x')), /outside/i)
   assert.equal(existsSync(join(base, '../escape.tar.gz')), false)
   rmSync(base, { recursive: true, force: true })
 })
@@ -203,27 +210,26 @@ test('deleteLocalFile refuses to escape the base', () => {
 
 /* ---- the targets mount must exist; we never create it (review #1) ---- */
 
-test('uploadLocalFile refuses to write when the base is not mounted', () => {
+test('uploadLocalFile refuses to write when the base is not mounted', async () => {
   const base = join(freshBase(), 'never-mounted')
-  assert.throws(
-    () => uploadLocalFile(base, 'db/backup.tar.gz', Buffer.from('x')),
+  await assert.rejects(() => uploadLocalFile(base, 'db/backup.tar.gz', src('x')),
     /not mounted/i,
   )
   // The whole point: the mount must not be conjured into existence.
   assert.equal(existsSync(base), false)
 })
 
-test('uploadLocalFile refuses when the base is a file, not a directory', () => {
+test('uploadLocalFile refuses when the base is a file, not a directory', async () => {
   const base = freshBase()
   const asFile = join(base, 'afile')
   writeFileSync(asFile, 'x')
-  assert.throws(() => uploadLocalFile(asFile, 'backup.tar.gz', Buffer.from('x')), /not mounted/i)
+  await assert.rejects(() => uploadLocalFile(asFile, 'backup.tar.gz', src('x')), /not mounted/i)
   rmSync(base, { recursive: true, force: true })
 })
 
-test('uploadLocalFile still creates directories below a mounted base', () => {
+test('uploadLocalFile still creates directories below a mounted base', async () => {
   const base = freshBase()
-  uploadLocalFile(base, 'deep/nested/backup.tar.gz', Buffer.from('x'))
+  await uploadLocalFile(base, 'deep/nested/backup.tar.gz', src('x'))
   assert.equal(readFileSync(join(base, 'deep/nested/backup.tar.gz'), 'utf8'), 'x')
   rmSync(base, { recursive: true, force: true })
 })
@@ -248,11 +254,11 @@ test('resolveInBase still accepts a symlink that stays inside the mount', () => 
   rmSync(base, { recursive: true, force: true })
 })
 
-test('a symlinked target root cannot be written through', () => {
+test('a symlinked target root cannot be written through', async () => {
   const base = freshBase()
   const outside = freshBase()
   symlinkSync(outside, join(base, 'link'))
-  assert.throws(() => uploadLocalFile(base, 'link/backup.tar.gz', Buffer.from('x')), /outside/i)
+  await assert.rejects(() => uploadLocalFile(base, 'link/backup.tar.gz', src('x')), /outside/i)
   assert.equal(existsSync(join(outside, 'backup.tar.gz')), false)
   rmSync(base, { recursive: true, force: true })
   rmSync(outside, { recursive: true, force: true })
@@ -271,7 +277,7 @@ test('deleteLocalFile treats an already-deleted file as success', () => {
 
 /* ---- stale temp archives are swept (review #14) ---- */
 
-test('uploadLocalFile removes a stale temp archive left by a killed run', () => {
+test('uploadLocalFile removes a stale temp archive left by a killed run', async () => {
   const base = freshBase()
   mkdirSync(join(base, 'dir'))
   const stale = join(base, 'dir', '.backup.tar.gz.tmp-deadbeef0000')
@@ -280,17 +286,17 @@ test('uploadLocalFile removes a stale temp archive left by a killed run', () => 
   const old = new Date(Date.now() - 24 * 60 * 60 * 1000)
   utimesSync(stale, old, old)
 
-  uploadLocalFile(base, 'dir/backup.tar.gz', Buffer.from('x'))
+  await uploadLocalFile(base, 'dir/backup.tar.gz', src('x'))
 
   assert.deepEqual(readdirSync(join(base, 'dir')), ['backup.tar.gz'])
   rmSync(base, { recursive: true, force: true })
 })
 
-test('uploadLocalFile leaves a fresh temp archive alone (a concurrent run owns it)', () => {
+test('uploadLocalFile leaves a fresh temp archive alone (a concurrent run owns it)', async () => {
   const base = freshBase()
   mkdirSync(join(base, 'dir'))
   writeFileSync(join(base, 'dir', '.other.tar.gz.tmp-abc123abc123'), 'in flight')
-  uploadLocalFile(base, 'dir/backup.tar.gz', Buffer.from('x'))
+  await uploadLocalFile(base, 'dir/backup.tar.gz', src('x'))
   assert.equal(readdirSync(join(base, 'dir')).length, 2)
   rmSync(base, { recursive: true, force: true })
 })

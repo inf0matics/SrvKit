@@ -11,6 +11,7 @@ import {
   fsyncSync,
   closeSync,
 } from 'node:fs'
+import { copyFile } from 'node:fs/promises'
 import { join, resolve, dirname, basename } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { resolveWithin } from './paths.ts'
@@ -112,12 +113,17 @@ export function browseLocalDir(base: string, rel: string): LocalBrowseResult {
 }
 
 /**
- * Write an archive at a base-relative destination, creating missing parents.
- * The write is atomic — a temp file in the same directory, then a rename — so a
- * crash mid-write can never leave a truncated file where a valid backup is
- * expected.
+ * Copy the archive at `srcFile` to a base-relative destination, creating missing
+ * parents. The copy is done by the kernel, never through memory, so archive size
+ * is bounded by disk, not RAM. The write is atomic — a temp file in the same
+ * directory, then a rename — so a crash mid-write can never leave a truncated
+ * file where a valid backup is expected.
  */
-export function uploadLocalFile(base: string, destPath: string, bytes: Uint8Array): void {
+export async function uploadLocalFile(
+  base: string,
+  destPath: string,
+  srcFile: string,
+): Promise<void> {
   const full = mustResolve(base, destPath)
   // The base is a volume the operator mounts; we must never create it. Without
   // this check a missing or mistyped mount is silently created inside the
@@ -136,9 +142,9 @@ export function uploadLocalFile(base: string, destPath: string, bytes: Uint8Arra
     // Without both, a power loss can leave the rename visible while the file's
     // contents are still in the page cache — a zero-length archive sitting
     // exactly where a valid backup is expected.
-    const fd = openSync(tmp, 'w')
+    await copyFile(srcFile, tmp)
+    const fd = openSync(tmp, 'r+')
     try {
-      writeFileSync(fd, bytes)
       fsyncSync(fd)
     } finally {
       closeSync(fd)
