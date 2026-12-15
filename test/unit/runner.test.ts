@@ -97,6 +97,20 @@ test('records failure when the upload fails', async () => {
   assert.match(job!.lastError!, /Upload failed/)
 })
 
+test('a failure naming a URL with credentials stores and alerts it without them', async () => {
+  globalThis.fetch = (async () => {
+    throw new TypeError(
+      'Request cannot be constructed from a URL that includes credentials: ' +
+        'https://bob:hunter2@nc.example.com/x',
+    )
+  }) as typeof fetch
+  await runBackup(jobId, 'manual')
+  const job = store().getJob(jobId)
+  assert.equal(job?.lastStatus, 'failed')
+  assert.doesNotMatch(job!.lastError!, /hunter2|bob:/)
+  assert.match(job!.lastError!, /https:\/\/nc\.example\.com\/x/)
+})
+
 test('sqlite job backs up the db and uploads with a dated filename', async () => {
   const sqliteJobId = store().createJob({
     targetId,

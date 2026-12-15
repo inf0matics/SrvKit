@@ -90,3 +90,9 @@ test('the server-only refusals name a field too', () => {
   assert.equal(refusedBy({ subdirectory: '../escape' }).field, 'subdirectory')
   assert.equal(refusedBy({ keepVersions: 2.5 }).field, 'keepVersions')
 })
+
+test('a job name that is a path is refused, so the archive cannot leave its folder', () => {
+  for (const name of ['../../x', 'a/b', 'a\\b', '..', '.']) {
+    assert.equal(refusedBy({ name }).field, 'name', name)
+  }
+})

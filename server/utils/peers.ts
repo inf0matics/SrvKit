@@ -90,8 +90,14 @@ interface Pending {
   expiresAt: number
 }
 
-/** Generate (and persist) a one-time pairing key — called by the probe. */
+/**
+ * The pending pairing key, generated (and persisted) when none is valid —
+ * called by the unauthenticated probe, so a probe never replaces the key the
+ * owner is reading.
+ */
 export function createPendingKey(now = Date.now()): Pending {
+  const current = getPendingKey(now)
+  if (current) return current
   const pending: Pending = { key: generatePairingKey(), expiresAt: now + PAIRING_KEY_TTL_MS }
   store().setConfig(PENDING_KEY, JSON.stringify(pending))
   return pending

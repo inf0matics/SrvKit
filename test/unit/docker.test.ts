@@ -223,7 +223,7 @@ test('mysqlDump uses mariadb-dump on MariaDB >= 11', async () => {
     out(),
   )
   assert.equal(readFileSync(out(), 'utf8'), 'DUMP for mariadb11')
-  assert.deepEqual(lastExec().Cmd, ['/usr/bin/mariadb-dump', '-u', 'root', 'app'])
+  assert.deepEqual(lastExec().Cmd, ['/usr/bin/mariadb-dump', '-u', 'root', '--', 'app'])
 })
 
 test('mysqlDump falls back to mysqldump with the password in MYSQL_PWD', async () => {
@@ -232,7 +232,7 @@ test('mysqlDump falls back to mysqldump with the password in MYSQL_PWD', async (
     out(),
   )
   assert.equal(readFileSync(out(), 'utf8'), 'DUMP for mysql8')
-  assert.deepEqual(lastExec().Cmd, ['/usr/bin/mysqldump', '-u', 'root', 'app'])
+  assert.deepEqual(lastExec().Cmd, ['/usr/bin/mysqldump', '-u', 'root', '--', 'app'])
   assert.deepEqual(lastExec().Env, ['MYSQL_PWD=sik'])
 })
 
@@ -249,9 +249,9 @@ test('mysqlDump names both candidates when the container has neither', async () 
 test('mysqlDump re-resolves the binary on every run (image upgrade needs no reconfig)', async () => {
   const opts = { container: 'upgrading', database: 'app', user: 'root', password: 'p' }
   await mysqlDump(opts, out())
-  assert.deepEqual(lastExec().Cmd, ['/usr/bin/mysqldump', '-u', 'root', 'app'])
+  assert.deepEqual(lastExec().Cmd, ['/usr/bin/mysqldump', '-u', 'root', '--', 'app'])
   await mysqlDump(opts, out())
-  assert.deepEqual(lastExec().Cmd, ['/usr/bin/mariadb-dump', '-u', 'root', 'app'])
+  assert.deepEqual(lastExec().Cmd, ['/usr/bin/mariadb-dump', '-u', 'root', '--', 'app'])
 })
 
 test('runBackup runs a PostgreSQL job and uploads the archive', async () => {
@@ -332,7 +332,7 @@ test('runBackup runs a MySQL job against MariaDB 11 and uploads the archive', as
   await runBackup(jobId, 'manual')
 
   assert.equal(store().getJob(jobId)?.lastStatus, 'success')
-  assert.deepEqual(lastExec().Cmd, ['/usr/bin/mariadb-dump', '-u', 'root', 'app'])
+  assert.deepEqual(lastExec().Cmd, ['/usr/bin/mariadb-dump', '-u', 'root', '--', 'app'])
   assert.match(calls.find((c) => c.method === 'PUT')!.url, /\/srvkit\/db\/mydb\.tar\.gz$/)
 })
 
@@ -510,12 +510,12 @@ async function pgArchiveEntries(name: string, dumpFormat: 'plain' | 'custom') {
 
 test('a plain PostgreSQL job dumps SQL and archives <name>.sql', async () => {
   const entries = await pgArchiveEntries('Plainjob', 'plain')
-  assert.deepEqual(lastExec().Cmd, ['pg_dump', '-U', 'postgres', 'app'])
+  assert.deepEqual(lastExec().Cmd, ['pg_dump', '-U', 'postgres', '--', 'app'])
   assert.deepEqual(entries, ['Plainjob.sql'])
 })
 
 test('a custom PostgreSQL job dumps with -Fc and archives <name>.dump', async () => {
   const entries = await pgArchiveEntries('Cockpit', 'custom')
-  assert.deepEqual(lastExec().Cmd, ['pg_dump', '-Fc', '-U', 'postgres', 'app'])
+  assert.deepEqual(lastExec().Cmd, ['pg_dump', '-Fc', '-U', 'postgres', '--', 'app'])
   assert.deepEqual(entries, ['Cockpit.dump'])
 })

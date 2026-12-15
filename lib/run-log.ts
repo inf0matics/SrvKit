@@ -52,7 +52,7 @@ export function succeededLine(
 
 // A WebDAV host saved as `https://user:pass@…` reaches the error text in full:
 // Node's fetch names the URL when it refuses one carrying credentials.
-const withoutUserinfo = (text: string) =>
+export const withoutUserinfo = (text: string) =>
   text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/]*@/gi, '$1')
 
 export function failedLine(name: string, ms: number, error: string): string {

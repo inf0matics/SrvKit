@@ -103,6 +103,12 @@ test('pending key expires after its TTL', () => {
   assert.equal(getPendingKey(NOW + PAIRING_KEY_TTL_MS + 1), null)
 })
 
+test('a repeated probe keeps the pending key the owner is reading, until it expires', () => {
+  const { key } = createPendingKey(NOW)
+  assert.equal(createPendingKey(NOW + 1000).key, key)
+  assert.notEqual(createPendingKey(NOW + PAIRING_KEY_TTL_MS + 1).key, key)
+})
+
 test('pairPeer registers the peer, records its IP, and stores the token encrypted', () => {
   const { key } = createPendingKey(NOW)
   const raw = pairPeer('https://a.example.com', key, '203.0.113.7', NOW)

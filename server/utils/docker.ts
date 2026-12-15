@@ -293,7 +293,7 @@ export function pgDump(
   const formatArgs = format === 'custom' ? ['-Fc'] : []
   return execDump(
     opts.container,
-    ['pg_dump', ...formatArgs, '-U', opts.user, opts.database],
+    ['pg_dump', ...formatArgs, '-U', opts.user, '--', opts.database],
     [`PGPASSWORD=${opts.password}`],
     'pg_dump',
     outFile,
@@ -344,7 +344,7 @@ export async function mysqlDump(opts: DumpOptions, outFile: string): Promise<num
   }
   return execDump(
     opts.container,
-    [binary, '-u', opts.user, opts.database],
+    [binary, '-u', opts.user, '--', opts.database],
     [`MYSQL_PWD=${opts.password}`],
     binary.split('/').pop() || binary,
     outFile,

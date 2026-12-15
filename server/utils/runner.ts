@@ -14,6 +14,7 @@ import type { RunResult, JobRecord } from '../../lib/store.ts'
 import {
   destination,
   failedLine,
+  withoutUserinfo,
   interruptedLine,
   skippedLine,
   startedLine,
@@ -119,11 +120,14 @@ export async function runBackup(jobId: string, trigger: Trigger): Promise<void> 
     else console.log(line)
     await handleRunResult(jobId, result)
   }
-  const fail = (error: string, bytes?: number) =>
-    finish(
+  // Stored, shown and alerted as well as logged, so no credentials in it.
+  const fail = (raw: string, bytes?: number) => {
+    const error = withoutUserinfo(raw)
+    return finish(
       { at, status: 'failed', error, bytes: bytes ?? null },
       failedLine(job.name, Date.now() - startMs, error),
     )
+  }
 
   // A command that writes nothing and exits 0 yields a small, valid, empty
   // archive and a green job row — how a backup can run into the void for weeks.
