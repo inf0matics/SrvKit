@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { TargetSummary } from '~/composables/useTargets'
 import { formatNextRun, formatLastRun } from '~/utils/cron'
-import { formatBytes } from '~/utils/bytes'
+import { formatBytes } from '~~/lib/bytes'
 import { targetArchivePath } from '~/utils/targetPath'
 import { MIN_KEEP_VERSIONS } from '~~/lib/retention'
 

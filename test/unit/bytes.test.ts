@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { formatBytes } from '../../app/utils/bytes.ts'
+import { formatBytes } from '../../lib/bytes.ts'
 
 test('formats byte counts with a unit that stays readable', () => {
   assert.equal(formatBytes(0), '0 B')
