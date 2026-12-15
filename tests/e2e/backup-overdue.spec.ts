@@ -65,7 +65,6 @@ test.describe.serial('backup overdue', () => {
         },
       }),
     )
-    // Scheduled since three days ago and never ran: the last 03:00 was missed.
     const db = new DatabaseSync(DB)
     db.prepare('UPDATE jobs SET schedule_since = ? WHERE id = ?').run(
       new Date(Date.now() - 3 * 86_400_000).toISOString(),

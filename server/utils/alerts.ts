@@ -1,6 +1,7 @@
 import { randomUUID, randomBytes, createHmac } from 'node:crypto'
 import { store } from './srvkit.ts'
 import { encryptPassword, decryptPassword } from './backups.ts'
+import { formatTimestamp } from '../../lib/peer-heartbeat.ts'
 import type { JobRecord, RunResult } from '../../lib/store.ts'
 
 // --- Config (stored in the `config` kv table; tokens encrypted at rest) ---
@@ -299,13 +300,8 @@ export function buildReminderMessage(prefix: string, ctx: ReminderContext): stri
   )
 }
 
-/** `2026-12-15 03:00 UTC` — overdue messages name exact times, in UTC. */
-const utcMinute = (iso: string) => new Date(iso).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+const utcMinute = (iso: string) => formatTimestamp(Date.parse(iso))
 
-/**
- * A scheduled run that never happened: when it was due, the schedule, and the
- * last run that did land. `reminder` is the wording while it stays silent.
- */
 export function buildOverdueMessage(
   prefix: string,
   job: Pick<JobRecord, 'name' | 'schedule' | 'lastRunAt' | 'lastStatus'>,
@@ -373,6 +369,13 @@ export async function dispatch(
   return telegramMessageId === null ? {} : { telegramMessageId }
 }
 
+/** Whether an open incident's next reminder is due at `atMs`; never with reminders off. */
+function reminderDue(job: JobRecord, atMs: number): boolean {
+  const hours = getRepeatHours()
+  const last = job.lastAlertAt ?? job.incidentSince
+  return !!hours && !!last && atMs - Date.parse(last) >= hours * 3600_000
+}
+
 /**
  * Alert state machine, called after a job run is recorded. Emits on transitions
  * (OK→FAILED, FAILED→OK) and, while a job stays failed, one reminder per repeat
@@ -394,11 +397,8 @@ export async function handleRunResult(jobId: string, run: RunResult): Promise<vo
     } else if (run.status === 'failed' && job.alertState === 'failed') {
       // Still failing. Remind only once per interval, measured from the last
       // alert — a job failing every 15 minutes still sends at most one message.
-      const hours = getRepeatHours()
       const since = job.incidentSince
-      const last = job.lastAlertAt ?? since
-      if (!hours || !since || !last) return
-      if (Date.parse(run.at) - Date.parse(last) < hours * 3600_000) return
+      if (!since || !reminderDue(job, Date.parse(run.at))) return
       store().setJobAlertSent(jobId, run.at)
       await dispatch(
         buildReminderMessage(prefix, {
@@ -422,13 +422,6 @@ export async function handleRunResult(jobId: string, run: RunResult): Promise<vo
   }
 }
 
-/**
- * Overdue counterpart of handleRunResult, for a job whose expected run has not
- * been recorded (`expected` = the missed fire time). Shares the job's incident:
- * opens it when the job is OK, otherwise reminds once per repeat interval,
- * measured from the last alert of any kind. The next recorded run takes over
- * through handleRunResult. Idempotent between reminders. Never throws.
- */
 export async function handleOverdue(jobId: string, expected: string, now: Date): Promise<void> {
   try {
     const job = store().getJob(jobId)
@@ -441,10 +434,7 @@ export async function handleOverdue(jobId: string, expected: string, now: Date):
       await dispatch(buildOverdueMessage(messagePrefix(), job, expected))
       return
     }
-    const hours = getRepeatHours()
-    const last = job.lastAlertAt ?? job.incidentSince
-    if (!hours || !last) return
-    if (now.getTime() - Date.parse(last) < hours * 3600_000) return
+    if (!reminderDue(job, now.getTime())) return
     store().setJobAlertSent(jobId, at)
     await dispatch(buildOverdueMessage(messagePrefix(), job, expected, true))
   } catch (e) {

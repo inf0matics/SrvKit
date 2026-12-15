@@ -4,8 +4,6 @@ import { usesCron } from '../../lib/cron.ts'
 import { store } from './srvkit.ts'
 import { runBackup } from './runner.ts'
 
-export { usesCron }
-
 // Cron scheduling: PostgreSQL jobs (always) and SQLite jobs whose trigger is set
 // to cron. Files jobs and filewatcher-SQLite jobs use the watcher instead.
 const crons = new Map<string, Cron>()

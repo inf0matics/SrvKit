@@ -2,10 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { overdueSince } from '../../lib/overdue.ts'
 
-// A scheduled job that never runs produces no result and so no alert. A cron
-// job that has gone past an expected fire time (plus grace) without recording a
-// run is overdue. Fire times come from croner in the scheduler's timezone (the
-// process's local zone), so the cases are written in local time.
+// Fire times come from croner in the scheduler's timezone (the process's local
+// zone), so the cases are written in local time.
 const at = (day: number, h: number, m = 0) => new Date(2026, 11, day, h, m)
 const iso = (day: number, h: number, m = 0) => at(day, h, m).toISOString()
 

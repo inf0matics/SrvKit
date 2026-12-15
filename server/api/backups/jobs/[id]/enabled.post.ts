@@ -1,7 +1,8 @@
 import { store } from '../../../../utils/srvkit.ts'
 import { publicJob } from '../../../../utils/backups.ts'
 import { registerJob, unregisterJob } from '../../../../utils/watcher.ts'
-import { registerCron, unregisterCron, usesCron } from '../../../../utils/scheduler.ts'
+import { registerCron, unregisterCron } from '../../../../utils/scheduler.ts'
+import { usesCron } from '../../../../../lib/cron.ts'
 import { syncScheduleSince } from '../../../../utils/overdue.ts'
 
 // Enable / disable a job. Disabled jobs don't run — the filewatcher is stopped

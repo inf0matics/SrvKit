@@ -31,7 +31,6 @@ interface Job {
   hasDbPassword: boolean
   schedule: string
   nextRun: string | null
-  /** A scheduled run was due and nothing was recorded (computed server-side). */
   overdue: boolean
   overdueSince: string | null
 }
@@ -63,7 +62,6 @@ const { data: job } = await useFetch<Job | null>(`/api/backups/jobs/${jobId}`, {
 
 usePageTitle(() => job.value?.name ?? 'Edit job')
 
-// The missed fire time renders in the server timezone, like the jobs list.
 const { timezone } = useServerInfo()
 const overdueAt = computed(() =>
   job.value?.overdueSince ? formatLastRun(new Date(job.value.overdueSince), timezone.value) : '',

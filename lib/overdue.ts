@@ -2,7 +2,6 @@ import { Cron } from 'croner'
 import { isValidCron, usesCron } from './cron.ts'
 import type { JobRecord } from './store.ts'
 
-/** Time a scheduled run gets to finish and be recorded before it counts as missed. */
 export const OVERDUE_GRACE_MS = 30 * 60_000
 
 export type OverdueJob = Pick<
@@ -16,9 +15,6 @@ export type OverdueJob = Pick<
  * no run recorded after it (any status — a failure alerts on its own) and none
  * after the job's schedule last started. A run still in progress covers it,
  * until it has been running for longer than one schedule interval (hung).
- *
- * Fire times come from the cron expression in the scheduler's timezone, never
- * from the in-process timer, so a restart cannot reset the clock.
  */
 export function overdueSince(job: OverdueJob, now: Date): string | null {
   if (!job.active || !job.enabled || !usesCron(job) || !isValidCron(job.schedule)) return null

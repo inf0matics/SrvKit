@@ -110,12 +110,6 @@ export interface JobRecord extends JobInput {
    * died mid-run.
    */
   runStartedAt: string | null
-  /**
-   * When the job's cron expectation last started or changed (activation, a new
-   * schedule, re-enabling): the overdue check never counts fire times before
-   * it. Deliberately untouched by a restart — downtime at fire time is exactly
-   * what must be reported.
-   */
   scheduleSince: string | null
   /**
    * Why the last retention pass could not clean up, or null when it was fine.
@@ -400,7 +394,6 @@ export function openStore(path: string): Store {
       db.exec(`ALTER TABLE jobs ADD COLUMN ${col} TEXT`)
     }
   }
-  // Existing jobs count their schedule from creation.
   if (!jobColNames.includes('schedule_since')) {
     db.exec('ALTER TABLE jobs ADD COLUMN schedule_since TEXT')
     db.exec('UPDATE jobs SET schedule_since = created_at')

@@ -2,7 +2,8 @@ import { store } from '../../../../utils/srvkit.ts'
 import { parseJobInput, publicJob, refuseJobField } from '../../../../utils/backups.ts'
 import { JOB_REFUSALS } from '../../../../../lib/jobRefusals.ts'
 import { registerJob, unregisterJob } from '../../../../utils/watcher.ts'
-import { registerCron, unregisterCron, usesCron } from '../../../../utils/scheduler.ts'
+import { registerCron, unregisterCron } from '../../../../utils/scheduler.ts'
+import { usesCron } from '../../../../../lib/cron.ts'
 import { syncScheduleSince } from '../../../../utils/overdue.ts'
 
 export default defineEventHandler(async (event) => {

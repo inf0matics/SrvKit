@@ -9,7 +9,6 @@ export function serverTimezone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 }
 
-/** Whether a job is cron-triggered rather than filewatcher-triggered. */
 export function usesCron(job: { type: string; trigger: string }): boolean {
   return (
     job.type === 'postgres' ||

@@ -5,10 +5,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-// The overdue check turns silence into an incident through the same job alert
-// fields as a failure: one opening message, reminders per the repeat interval,
-// and the next recorded run takes over (recovery or continued failure).
-
 const base = mkdtempSync(join(tmpdir(), 'srvkit-overdue-'))
 process.env.DATABASE_PATH = join(base, 'db.sqlite')
 process.env.ENCRYPTION_KEY = 'overdue-test-key'
@@ -40,7 +36,6 @@ beforeEach(() => {
   saveAlertSettings({ token: 'TKN', chatId: '123', enabled: true, recovery: true })
   saveTalkSettings({ enabled: false })
   setRepeatHours(24)
-  // Each test only sees its own job: earlier ones are removed.
   for (const job of store().listJobs()) store().deleteJob(job.id)
 })
 
@@ -50,7 +45,6 @@ after(() => {
   rmSync(base, { recursive: true, force: true })
 })
 
-/** An active daily-03:00 PostgreSQL job, last good run yesterday 03:05. */
 function cronJob(name = `Cockpit ${++counter}`): string {
   const id = store().createJob({
     targetId: 't',
@@ -138,8 +132,6 @@ test('with reminders off, an open overdue incident stays quiet', async () => {
 
 test('startup records an interrupted run first, so the job is failed, not overdue', async () => {
   const id = cronJob('Restarted')
-  // A run started on schedule and the process died; the restart comes a day
-  // later, when that run would count as hung.
   store().setRunStarted(id, iso(15, 3))
   await startupBackupChecks(at(16, 3, 15))
 
@@ -197,7 +189,6 @@ test('the jobs API fields: overdue + overdueSince, computed', () => {
 
 test('migration fills schedule_since from created_at on an existing DB', () => {
   const path = join(base, 'old.sqlite')
-  // A DB from before the column: today's schema with schedule_since dropped.
   openStore(path).close()
   const old = new DatabaseSync(path)
   old.exec('ALTER TABLE jobs DROP COLUMN schedule_since')
