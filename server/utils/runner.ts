@@ -10,11 +10,21 @@ import { backupSqliteFile } from '../../lib/sqlite-backup.ts'
 import { dockerAvailable, pgDump, mysqlDump } from './docker.ts'
 import { handleRunResult } from './alerts.ts'
 import type { RunResult, JobRecord } from '../../lib/store.ts'
+import {
+  destination,
+  failedLine,
+  interruptedLine,
+  skippedLine,
+  startedLine,
+  succeededLine,
+  type Trigger,
+} from '../../lib/run-log.ts'
 
-// In-memory set of jobs currently running: the duplicate-run guard within one
-// process and the UI's "running" state. A run cut off by a restart is caught by
-// the persisted run_started_at marker instead (sweepInterruptedRuns).
-const runningJobs = new Set<string>()
+// In-memory map of jobs currently running to when their run started: the
+// duplicate-run guard within one process and the UI's "running" state. A run
+// cut off by a restart is caught by the persisted run_started_at marker instead
+// (sweepInterruptedRuns).
+const runningJobs = new Map<string, string>()
 
 export function isRunning(id: string): boolean {
   return runningJobs.has(id)
@@ -84,26 +94,34 @@ function noteCleanup(jobId: string, error: string | null): void {
  * (success/failure + error) is written to the DB. Never throws — failures are
  * recorded, not propagated.
  */
-export async function runBackup(jobId: string): Promise<void> {
+export async function runBackup(jobId: string, trigger: Trigger): Promise<void> {
   const job = store().getJob(jobId)
   if (!job) return
   // A trigger landing mid-run must not start a second execution: two runs would
   // prune against each other's stale listings and can delete below keepVersions.
-  if (runningJobs.has(jobId)) return
+  const runningSince = runningJobs.get(jobId)
+  if (runningSince) {
+    console.log(skippedLine(job.name, runningSince, trigger))
+    return
+  }
 
-  const at = new Date().toISOString()
+  const startMs = Date.now()
+  const at = new Date(startMs).toISOString()
   // Persisted before any work: if the process dies mid-run, the startup sweep
   // finds this marker and records the run as failed.
   store().setRunStarted(jobId, at)
-  runningJobs.add(jobId)
+  runningJobs.set(jobId, at)
+  console.log(startedLine(job, trigger))
   const work = mkdtempSync(join(tmpdir(), 'srvkit-run-'))
   // Record the result, then run the alert state machine (never throws).
   const finish = async (result: RunResult) => {
     store().recordRun(jobId, result, new Date().toISOString())
     await handleRunResult(jobId, result)
   }
-  const fail = (error: string, bytes?: number) =>
-    finish({ at, status: 'failed', error, bytes: bytes ?? null })
+  const fail = async (error: string, bytes?: number) => {
+    await finish({ at, status: 'failed', error, bytes: bytes ?? null })
+    console.error(failedLine(job.name, Date.now() - startMs, error))
+  }
 
   // A command that writes nothing and exits 0 yields a small, valid, empty
   // archive and a green job row — how a backup can run into the void for weeks.
@@ -176,11 +194,22 @@ export async function runBackup(jobId: string): Promise<void> {
     try {
       const dir = [target.rootDir, job.subdirectory].filter(Boolean).join('/')
       const filename = archiveFilename(job.name, job.dateSuffix, job.timeSuffix)
+      const destPath = (dir ? dir + '/' : '') + filename
+      const archiveBytes = statSync(tarPath).size
       const driver = driverForTarget(target)
-      await driver.upload((dir ? dir + '/' : '') + filename, tarPath)
+      await driver.upload(destPath, tarPath)
       // Record the good backup before cleaning up: a crash during retention
       // must not lose the record of an archive that is already safely written.
       await finish({ at, status: 'success', error: null, bytes })
+      console.log(
+        succeededLine(
+          job,
+          Date.now() - startMs,
+          bytes,
+          archiveBytes,
+          destination(target.type, target.host, destPath),
+        ),
+      )
       // 3. Retention — never after a failed run: a failed backup must not be
       //    able to delete a good one. Never throws.
       await pruneVersions(job, driver, dir, filename)
@@ -231,6 +260,7 @@ export function sweepInterruptedRuns(): Promise<void> {
         }
         store().recordRun(job.id, run)
         recorded.push({ jobId: job.id, run })
+        console.error(interruptedLine(job.name, job.runStartedAt))
       } catch (e) {
         console.error(
           `[backup] could not record interrupted run of job "${job.name}":`,

@@ -78,7 +78,7 @@ test('records success when the upload succeeds', async () => {
     return { ok: true, status: 201 } as Response
   }) as typeof fetch
 
-  await runBackup(jobId)
+  await runBackup(jobId, 'manual')
 
   const job = store().getJob(jobId)
   assert.equal(job?.lastStatus, 'success')
@@ -90,7 +90,7 @@ test('records success when the upload succeeds', async () => {
 
 test('records failure when the upload fails', async () => {
   globalThis.fetch = (async () => ({ ok: false, status: 507 }) as Response) as typeof fetch
-  await runBackup(jobId)
+  await runBackup(jobId, 'manual')
   const job = store().getJob(jobId)
   assert.equal(job?.lastStatus, 'failed')
   assert.match(job!.lastError!, /Upload failed/)
@@ -122,7 +122,7 @@ test('sqlite job backs up the db and uploads with a dated filename', async () =>
     return { ok: true, status: 201 } as Response
   }) as typeof fetch
 
-  await runBackup(sqliteJobId)
+  await runBackup(sqliteJobId, 'manual')
 
   assert.equal(store().getJob(sqliteJobId)?.lastStatus, 'success')
   const put = calls.find((c) => c.method === 'PUT')
@@ -137,7 +137,7 @@ test('sqlite job backs up the db and uploads with a dated filename', async () =>
 
 test('records the byte count of the content on a successful run', async () => {
   globalThis.fetch = (async () => ({ ok: true, status: 201 }) as Response) as typeof fetch
-  await runBackup(jobId)
+  await runBackup(jobId, 'manual')
   const job = store().getJob(jobId)
   assert.equal(job?.lastStatus, 'success')
   assert.equal(job?.lastBytes, 5) // 'hello'
@@ -171,7 +171,7 @@ test('a files job whose sources are all empty fails and uploads nothing', async 
     return { ok: true, status: 201 } as Response
   }) as typeof fetch
 
-  await runBackup(emptyJobId)
+  await runBackup(emptyJobId, 'manual')
 
   const job = store().getJob(emptyJobId)
   assert.equal(job?.lastStatus, 'failed')
@@ -220,7 +220,7 @@ test('a files job writes its archive into a local target directory', async () =>
     throw new Error('a local target must not make network requests')
   }) as typeof fetch
 
-  await runBackup(localJobId)
+  await runBackup(localJobId, 'manual')
 
   const job = store().getJob(localJobId)
   assert.equal(job?.lastStatus, 'success')
@@ -258,7 +258,7 @@ test('a local run fails cleanly when the target directory is not writable', asyn
     schedule: '',
   }).id
 
-  await runBackup(brokenJobId)
+  await runBackup(brokenJobId, 'manual')
 
   const job = store().getJob(brokenJobId)
   assert.equal(job?.lastStatus, 'failed')
@@ -298,7 +298,7 @@ test('a sqlite job writes a dated archive into a local target directory', async 
     throw new Error('a local target must not make network requests')
   }) as typeof fetch
 
-  await runBackup(localSqliteId)
+  await runBackup(localSqliteId, 'manual')
 
   assert.equal(store().getJob(localSqliteId)?.lastStatus, 'success')
   // Same name it would have produced on Nextcloud: LocalDB_YYYY-MM-DD_HH-MM-SS.tar.gz
@@ -354,7 +354,7 @@ test('a successful run trims the directory to the newest N archives', async () =
     'Keep7_2026-01-04.tar.gz',
   ])
 
-  await runBackup(jobId2)
+  await runBackup(jobId2, 'manual')
 
   const job = store().getJob(jobId2)
   assert.equal(job?.lastStatus, 'success')
@@ -379,7 +379,7 @@ test('retention leaves another job archives in the same directory alone', async 
     'notes.txt',
   ])
 
-  await runBackup(jobId2)
+  await runBackup(jobId2, 'manual')
 
   const left = readdirSync(join(base, 'targets', 'shared')).sort()
   assert.ok(left.includes('Other_2026-01-01.tar.gz'))
@@ -392,7 +392,7 @@ test('keepVersions 0 deletes nothing', async () => {
   const jobId2 = localRetentionJob('KeepAll', 'keepall', 0)
   seed('keepall', ['KeepAll_2026-01-01.tar.gz', 'KeepAll_2026-01-02.tar.gz'])
 
-  await runBackup(jobId2)
+  await runBackup(jobId2, 'manual')
 
   assert.equal(store().getJob(jobId2)?.lastStatus, 'success')
   const left = readdirSync(join(base, 'targets', 'keepall'))
@@ -435,7 +435,7 @@ test('a failed run deletes nothing', async () => {
     'Doomed_2026-01-03.tar.gz',
   ])
 
-  await runBackup(jobId2)
+  await runBackup(jobId2, 'manual')
 
   // A failed backup must never be able to delete a good one.
   assert.equal(store().getJob(jobId2)?.lastStatus, 'failed')
@@ -486,7 +486,7 @@ test('retention on a Nextcloud target lists and deletes over WebDAV', async () =
     return new Response('', { status: 201 }) // MKCOL / PUT
   }) as unknown as typeof fetch
 
-  await runBackup(ncJobId)
+  await runBackup(ncJobId, 'manual')
 
   assert.equal(store().getJob(ncJobId)?.lastStatus, 'success')
   // Keeps today's archive plus the newest seeded one; the two oldest go.
@@ -525,7 +525,7 @@ test('a cleanup failure leaves the run green and logs the reason', async () => {
     logged.push(args.map(String).join(' '))
   }
   try {
-    await runBackup(ncJobId)
+    await runBackup(ncJobId, 'manual')
   } finally {
     console.error = realError
   }
@@ -546,8 +546,8 @@ test('a second run of the same job is skipped while one is in flight', async () 
   const jobId2 = localRetentionJob('Concurrent', 'concurrent', 2)
   // Kick off two runs without awaiting the first: the second must return
   // immediately rather than racing the first through upload and retention.
-  const first = runBackup(jobId2)
-  const second = runBackup(jobId2)
+  const first = runBackup(jobId2, 'manual')
+  const second = runBackup(jobId2, 'manual')
   await Promise.all([first, second])
   const written = readdirSync(join(base, 'targets', 'concurrent'))
   assert.equal(written.length, 1, 'only one archive, written once')
@@ -599,7 +599,7 @@ test('retention skips cleanup when another job writes the same archive names', a
     'twin_2026-01-03_03-00-00.tar.gz',
   ])
 
-  await runBackup(daily)
+  await runBackup(daily, 'manual')
 
   // A job must never delete archives it cannot prove are its own.
   const left = readdirSync(join(base, 'targets', 'shared2'))
@@ -636,7 +636,7 @@ test('a cleanup failure is recorded on the job, not just logged', async () => {
     return new Response('', { status: 201 })
   }) as unknown as typeof fetch
 
-  await runBackup(ncJobId)
+  await runBackup(ncJobId, 'manual')
 
   const job = store().getJob(ncJobId)
   assert.equal(job?.lastStatus, 'success', 'the backup itself is fine')
@@ -651,7 +651,7 @@ test('a later clean run clears a recorded cleanup error', async () => {
     throw new Error('local target must not use the network')
   }) as typeof fetch
 
-  await runBackup(jobId2)
+  await runBackup(jobId2, 'manual')
 
   assert.equal(store().getJob(jobId2)?.lastCleanupError, null)
 })
@@ -686,7 +686,7 @@ test('a job name that climbs out of the target fails the run and writes nothing'
     schedule: '',
   }).id
 
-  await runBackup(jobId2)
+  await runBackup(jobId2, 'manual')
 
   const job = store().getJob(jobId2)
   assert.equal(job?.lastStatus, 'failed')
@@ -747,7 +747,7 @@ test('one failing delete stops the batch but leaves the run green and says why',
     return new Response('', { status: 201 })
   }) as unknown as typeof fetch
 
-  await runBackup(ncJobId)
+  await runBackup(ncJobId, 'manual')
 
   const job = store().getJob(ncJobId)
   assert.equal(job?.lastStatus, 'success', 'the backup itself is fine')

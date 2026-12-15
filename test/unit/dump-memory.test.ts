@@ -118,7 +118,7 @@ test('a PostgreSQL dump far larger than the memory budget is streamed to the tar
     peak = Math.max(peak, process.memoryUsage().arrayBuffers)
   }, 5)
   try {
-    await runBackup(jobId)
+    await runBackup(jobId, 'manual')
   } finally {
     clearInterval(sampler)
   }

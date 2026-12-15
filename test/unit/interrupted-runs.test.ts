@@ -118,7 +118,7 @@ function postgresJob(name: string, target = targetId): string {
 
 test('a run is marked in progress before the dump starts, and cleared on success', async () => {
   watchedJob = postgresJob('marker-ok')
-  await runBackup(watchedJob)
+  await runBackup(watchedJob, 'manual')
   assert.ok(markerSeenDuringDump, 'the marker is set while the dump is running')
   assert.ok(!Number.isNaN(Date.parse(markerSeenDuringDump!)), 'it is an ISO timestamp')
   const job = store().getJob(watchedJob)!
@@ -129,7 +129,7 @@ test('a run is marked in progress before the dump starts, and cleared on success
 test('the marker is cleared when the run fails', async () => {
   execMode = 'missing'
   watchedJob = postgresJob('marker-fail')
-  await runBackup(watchedJob)
+  await runBackup(watchedJob, 'manual')
   assert.ok(markerSeenDuringDump, 'the marker is set while the dump is running')
   const job = store().getJob(watchedJob)!
   assert.equal(job.lastStatus, 'failed')
@@ -147,7 +147,7 @@ test('a run whose target has vanished leaves no marker behind', async () => {
   }).id
   const jobId = postgresJob('marker-gone', goneTarget)
   store().deleteTarget(goneTarget)
-  await runBackup(jobId)
+  await runBackup(jobId, 'manual')
   assert.equal(store().getJob(jobId)?.runStartedAt, null)
 })
 

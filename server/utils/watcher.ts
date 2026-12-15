@@ -69,7 +69,7 @@ export function registerJob(job: JobRecord) {
     entry.debounceUntil = Date.now() + DEBOUNCE_MS
     entry.timer = setTimeout(() => {
       entry.debounceUntil = undefined
-      void runBackup(job.id)
+      void runBackup(job.id, 'filewatcher')
     }, DEBOUNCE_MS)
   })
   watchers.set(job.id, entry)

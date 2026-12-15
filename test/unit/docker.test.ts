@@ -280,7 +280,7 @@ test('runBackup runs a PostgreSQL job and uploads the archive', async () => {
     return { ok: true, status: 201 } as Response
   }) as typeof fetch
 
-  await runBackup(jobId)
+  await runBackup(jobId, 'manual')
 
   assert.equal(store().getJob(jobId)?.lastStatus, 'success')
   const put = calls.find((c) => c.method === 'PUT')
@@ -320,7 +320,7 @@ test('runBackup runs a MySQL job against MariaDB 11 and uploads the archive', as
     return { ok: true, status: 201 } as Response
   }) as typeof fetch
 
-  await runBackup(jobId)
+  await runBackup(jobId, 'manual')
 
   assert.equal(store().getJob(jobId)?.lastStatus, 'success')
   assert.deepEqual(lastExec().Cmd, ['/usr/bin/mariadb-dump', '-u', 'root', 'app'])
@@ -360,7 +360,7 @@ test('runBackup fails a MySQL job with no dump binary and uploads nothing', asyn
     return { ok: true, status: 201 } as Response
   }) as typeof fetch
 
-  await runBackup(jobId)
+  await runBackup(jobId, 'manual')
 
   const job = store().getJob(jobId)
   assert.equal(job?.lastStatus, 'failed')
@@ -407,7 +407,7 @@ test('runBackup fails a MySQL job whose dump is empty and uploads nothing', asyn
     return { ok: true, status: 201 } as Response
   }) as typeof fetch
 
-  await runBackup(jobId)
+  await runBackup(jobId, 'manual')
 
   const job = store().getJob(jobId)
   assert.equal(job?.lastStatus, 'failed')
@@ -447,7 +447,7 @@ test('runBackup records the dump byte count on a successful MySQL run', async ()
   }).id
 
   globalThis.fetch = (async () => ({ ok: true, status: 201 }) as Response) as typeof fetch
-  await runBackup(jobId)
+  await runBackup(jobId, 'manual')
 
   const job = store().getJob(jobId)
   assert.equal(job?.lastStatus, 'success')

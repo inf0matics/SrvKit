@@ -16,7 +16,7 @@ export function registerCron(job: JobRecord) {
     crons.set(
       job.id,
       new Cron(job.schedule, () => {
-        void runBackup(job.id)
+        void runBackup(job.id, 'cron')
       }),
     )
   } catch {

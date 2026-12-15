@@ -15,6 +15,6 @@ export default defineEventHandler(async (event) => {
   if (!job.enabled) {
     throw createError({ statusCode: 409, statusMessage: 'Job is disabled' })
   }
-  await runBackup(id)
+  await runBackup(id, 'manual')
   return publicJob(store().getJob(id)!)
 })
