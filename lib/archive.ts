@@ -2,13 +2,23 @@ import { create } from 'tar'
 import { statSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
+/**
+ * tar 8 reports a path it cannot read (e.g. a missing include) as a
+ * `TAR_ENTRY_ERROR` warning and archives the rest. A backup that silently
+ * leaves out a selected path is worse than a failed one, so make it fatal.
+ * Other warnings (a socket or FIFO it skips) stay non-fatal.
+ */
+function onwarn(code: string, message: string, data: unknown): void {
+  if (code === 'TAR_ENTRY_ERROR') throw data instanceof Error ? data : new Error(message)
+}
+
 /** Pack a single file (in `fileDir`) into a gzipped tar at `outFile`. */
 export async function createFileArchive(
   fileDir: string,
   fileName: string,
   outFile: string,
 ): Promise<void> {
-  await create({ gzip: true, file: outFile, cwd: fileDir }, [fileName])
+  await create({ gzip: true, file: outFile, cwd: fileDir, onwarn }, [fileName])
 }
 
 /**
@@ -21,7 +31,7 @@ export async function createArchive(
   includes: string[],
   outFile: string,
 ): Promise<void> {
-  await create({ gzip: true, file: outFile, cwd: sourceDir }, includes)
+  await create({ gzip: true, file: outFile, cwd: sourceDir, onwarn }, includes)
 }
 
 /**

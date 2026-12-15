@@ -33,6 +33,11 @@ test('archives a directory subtree and a single file by include', async () => {
   assert.deepEqual(await entries(out), ['.bashrc', 'configs/app.conf'])
 })
 
+test('fails when an include does not exist, rather than archiving the rest', async () => {
+  const out = join(base, 'missing.tgz')
+  await assert.rejects(createArchive(src, ['configs', 'gone.conf'], out), /gone\.conf/)
+})
+
 test('includes only the selected file', async () => {
   const out = join(base, 'one.tgz')
   await createArchive(src, ['.bashrc'], out)
