@@ -50,8 +50,13 @@ export function succeededLine(
   )
 }
 
+// A WebDAV host saved as `https://user:pass@…` reaches the error text in full:
+// Node's fetch names the URL when it refuses one carrying credentials.
+const withoutUserinfo = (text: string) =>
+  text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/]*@/gi, '$1')
+
 export function failedLine(name: string, ms: number, error: string): string {
-  return `${quoted(name)} failed after ${formatDuration(ms)} — ${error}`
+  return `${quoted(name)} failed after ${formatDuration(ms)} — ${withoutUserinfo(error)}`
 }
 
 export function skippedLine(name: string, startedAt: string, trigger: Trigger): string {

@@ -18,7 +18,8 @@ delete process.env.TELEGRAM_CHAT_ID
 const { store } = await import('../../server/utils/srvkit.ts')
 const { encryptPassword } = await import('../../server/utils/backups.ts')
 const { runBackup, sweepInterruptedRuns } = await import('../../server/utils/runner.ts')
-const { formatDuration, targetHost } = await import('../../lib/run-log.ts')
+const { formatDuration, targetHost, failedLine } = await import('../../lib/run-log.ts')
+const { saveAlertSettings } = await import('../../server/utils/alerts.ts')
 
 const DB_PASSWORD = 'db-pw-must-never-leak'
 const TARGET_PASSWORD = 'target-pw-must-never-leak'
@@ -237,6 +238,54 @@ test('a WebDAV destination names the host but not the credentials', async () => 
   assert.ok(!line!.includes('inline-secret'))
 })
 
+test('a failure carrying a credentialed WebDAV URL logs it without the userinfo', async () => {
+  const webdav = store().createTarget({
+    name: 'NC userinfo',
+    host: 'https://alice:inline-secret@nc.example.com/',
+    username: 'alice',
+    password: encryptPassword(TARGET_PASSWORD),
+    rootDir: 'srvkit',
+  }).id
+  const jobId = postgresJob('Userinfo', webdav)
+  // Node's fetch refuses the URL before any network I/O, naming it in full.
+  globalThis.fetch = realFetch
+  await runBackup(jobId, 'cron')
+
+  const line = err.find((l) => l.includes('failed after'))
+  assert.ok(line, `got: ${JSON.stringify({ out, err })}`)
+  assert.match(line!, /https:\/\/nc\.example\.com\//)
+  assert.ok(!line!.includes('inline-secret'), line)
+  assert.ok(!line!.includes('alice:'), line)
+})
+
+test('the end line is written before a hanging alert channel answers', async () => {
+  let answer!: () => void
+  const hung = new Promise<void>((resolve) => (answer = resolve))
+  globalThis.fetch = (async () => {
+    await hung
+    return { ok: true, status: 200, json: async () => ({}) } as Response
+  }) as typeof fetch
+  saveAlertSettings({ token: 'TKN', chatId: '123', enabled: true, recovery: true })
+  execMode = 'missing'
+  const jobId = postgresJob('Hung alert')
+  try {
+    const run = runBackup(jobId, 'cron')
+    const deadline = Date.now() + 2000
+    while (!err.some((l) => l.includes('failed after')) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.ok(
+      err.some((l) => l.includes('"Hung alert" failed after')),
+      'the failure line must not wait for the alert',
+    )
+    answer()
+    await run
+  } finally {
+    answer()
+    saveAlertSettings({ enabled: false })
+  }
+})
+
 test('durations read as seconds, minutes and hours', () => {
   assert.equal(formatDuration(400), '0s')
   assert.equal(formatDuration(12_000), '12s')
@@ -249,4 +298,11 @@ test('the target host drops userinfo, scheme and path', () => {
   assert.equal(targetHost('https://nc.example.com'), 'nc.example.com')
   assert.equal(targetHost('https://u:p@nc.example.com:8443/dav'), 'nc.example.com:8443')
   assert.equal(targetHost('u:p@nc.example.com/dav'), 'nc.example.com')
+})
+
+test('a failure line drops userinfo even when the password holds an @', () => {
+  assert.equal(
+    failedLine('J', 0, 'Upload failed: https://alice:p@ss@nc.example.com/dav and http://u:v@h:8/x'),
+    '[backup] "J" failed after 0s — Upload failed: https://nc.example.com/dav and http://h:8/x',
+  )
 })

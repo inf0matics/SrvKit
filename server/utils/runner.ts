@@ -109,15 +109,20 @@ export async function runBackup(jobId: string, trigger: Trigger): Promise<void> 
   runningJobs.set(jobId, at)
   console.log(startedLine(job, trigger))
   const work = mkdtempSync(join(tmpdir(), 'srvkit-run-'))
-  // Record the result, then run the alert state machine (never throws).
-  const finish = async (result: RunResult) => {
+  // Record the result, log its end line, then run the alert state machine
+  // (never throws). The line goes out before the alert: a channel with no
+  // timeout must not be able to hold back the log.
+  const finish = async (result: RunResult, line: string) => {
     store().recordRun(jobId, result, new Date().toISOString())
+    if (result.status === 'failed') console.error(line)
+    else console.log(line)
     await handleRunResult(jobId, result)
   }
-  const fail = async (error: string, bytes?: number) => {
-    await finish({ at, status: 'failed', error, bytes: bytes ?? null })
-    console.error(failedLine(job.name, Date.now() - startMs, error))
-  }
+  const fail = (error: string, bytes?: number) =>
+    finish(
+      { at, status: 'failed', error, bytes: bytes ?? null },
+      failedLine(job.name, Date.now() - startMs, error),
+    )
 
   // A command that writes nothing and exits 0 yields a small, valid, empty
   // archive and a green job row — how a backup can run into the void for weeks.
@@ -196,8 +201,8 @@ export async function runBackup(jobId: string, trigger: Trigger): Promise<void> 
       await driver.upload(destPath, tarPath)
       // Record the good backup before cleaning up: a crash during retention
       // must not lose the record of an archive that is already safely written.
-      await finish({ at, status: 'success', error: null, bytes })
-      console.log(
+      await finish(
+        { at, status: 'success', error: null, bytes },
         succeededLine(
           job,
           Date.now() - startMs,
