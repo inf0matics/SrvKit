@@ -18,6 +18,8 @@ import type { JobInput, JobRecord } from '../../lib/store.ts'
 import { isSqliteFile, isWalDatabase } from '../../lib/sqlite-backup.ts'
 import { isValidCron } from '../../lib/cron.ts'
 import { isDumpFormat, type DumpFormat } from '../../lib/dump-format.ts'
+import { formatBytes } from '../../lib/bytes.ts'
+import { formatInterval } from '../../lib/peer-heartbeat.ts'
 import { resolveWithin, isSafeRelPath } from '../../lib/paths.ts'
 import {
   isValidRetention,
@@ -440,6 +442,16 @@ export function parseFiles(xml: string, username: string, path: string): string[
 const PROPFIND_BODY =
   '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>'
 
+/** Limits on a WebDAV PUT; injectable so tests run in milliseconds. */
+export interface UploadTimeouts {
+  /** Abort when no bytes have been read from the archive for this long. */
+  stallMs: number
+  /** Abort when the server hasn't answered this long after the last byte. */
+  responseMs: number
+}
+
+const UPLOAD_TIMEOUTS: UploadTimeouts = { stallMs: 60_000, responseMs: 5 * 60_000 }
+
 /**
  * Upload a file to the target's WebDAV share at `destPath` (relative to the
  * user's files root), creating any missing parent directories via MKCOL.
@@ -451,6 +463,7 @@ export async function uploadToWebdav(
   password: string,
   destPath: string,
   srcFile: string,
+  timeouts: UploadTimeouts = UPLOAD_TIMEOUTS,
 ): Promise<void> {
   const base = host.replace(/\/+$/, '')
   const filesRoot = `${base}/remote.php/dav/files/${encodeURIComponent(username)}`
@@ -476,15 +489,59 @@ export async function uploadToWebdav(
   // silently store as an empty file.
   const { size } = await stat(srcFile)
   const url = filesRoot + '/' + segments.map(encodeURIComponent).join('/')
+
+  // No total deadline (spec 04.01): a big upload that keeps moving is healthy.
+  // The body is pulled from the file only as fast as the socket drains, so a
+  // gap between reads means the upload has stopped moving.
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const abortAfter = (ms: number, message: () => string) => {
+    clearTimeout(timer)
+    timer = setTimeout(() => controller.abort(new Error(message())), ms)
+  }
+  let sent = 0
+  const stalled = () =>
+    `Upload stalled — no progress for ${formatInterval(timeouts.stallMs / 1000)} ` +
+    `after ${formatBytes(sent)} of ${formatBytes(size)}`
+  const unanswered = () =>
+    `Upload sent, but the server did not answer within ${formatInterval(timeouts.responseMs / 1000)}`
+
+  const file = (Readable.toWeb(createReadStream(srcFile)) as ReadableStream<Uint8Array>).getReader()
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(ctrl) {
+        const { done, value } = await file.read()
+        if (done) {
+          abortAfter(timeouts.responseMs, unanswered)
+          ctrl.close()
+          return
+        }
+        sent += value.byteLength
+        abortAfter(timeouts.stallMs, stalled)
+        ctrl.enqueue(value)
+      },
+      cancel: (reason) => file.cancel(reason),
+    },
+    { highWaterMark: 0 },
+  )
+
   // `duplex` is required by Node for a stream body but missing from the DOM type.
   const init: RequestInit & { duplex: 'half' } = {
     method: 'PUT',
     headers: { Authorization: authz, 'Content-Length': String(size) },
-    body: Readable.toWeb(createReadStream(srcFile)) as ReadableStream<Uint8Array>,
+    body,
     duplex: 'half',
-    signal: AbortSignal.timeout(30_000),
+    signal: controller.signal,
   }
-  const res = await fetch(url, init)
+  abortAfter(timeouts.stallMs, stalled)
+  let res: Response
+  try {
+    res = await fetch(url, init)
+  } catch (e) {
+    throw controller.signal.aborted ? controller.signal.reason : e
+  } finally {
+    clearTimeout(timer)
+  }
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}`)
   }
