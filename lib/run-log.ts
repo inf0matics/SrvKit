@@ -1,17 +1,10 @@
 import { formatBytes } from './bytes.ts'
-
-/**
- * One line at the start and one at the end of every backup run, so the
- * container log alone says what ran, when, how big, how long and why it
- * failed. Lines name the target by type, host and relative path only — never
- * credentials. The job name is JSON-quoted, which also escapes any newline.
- */
+import { formatTimestamp } from './peer-heartbeat.ts'
 
 export type Trigger = 'cron' | 'manual' | 'filewatcher'
 
 const PREFIX = '[backup]'
 
-/** `12s`, `4m12s`, `1h02m05s`. */
 export function formatDuration(ms: number): string {
   const total = Math.floor(ms / 1000)
   const h = Math.floor(total / 3600)
@@ -23,13 +16,11 @@ export function formatDuration(ms: number): string {
   return `${s}s`
 }
 
-/** A WebDAV host as `host[:port]`, without scheme, userinfo or path. */
 export function targetHost(host: string): string {
   const authority = host.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split('/')[0]!
   return authority.slice(authority.lastIndexOf('@') + 1)
 }
 
-/** Where an archive went: `local <path>` or `webdav <host> <path>`. */
 export function destination(type: string, host: string, path: string): string {
   return type === 'local' ? `local ${path}` : `webdav ${targetHost(host)} ${path}`
 }
@@ -71,6 +62,8 @@ export function skippedLine(name: string, startedAt: string, trigger: Trigger): 
 }
 
 export function interruptedLine(name: string, startedAt: string): string {
-  const when = startedAt.slice(0, 16).replace('T', ' ')
-  return `${quoted(name)} interrupted — started ${when} UTC, SrvKit stopped during the run`
+  return (
+    `${quoted(name)} interrupted — started ${formatTimestamp(Date.parse(startedAt))}, ` +
+    'SrvKit stopped during the run'
+  )
 }

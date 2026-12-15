@@ -5,9 +5,6 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-// `docker logs srvkit` showed nothing while a nightly dump was OOM-killed for
-// weeks. Every run now leaves a start and an end line in the container log.
-
 const base = mkdtempSync(join(tmpdir(), 'srvkit-runlog-'))
 const socketPath = join(base, 'docker.sock')
 process.env.DATABASE_PATH = join(base, 'db.sqlite')
@@ -30,7 +27,6 @@ const DUMP = 'CREATE TABLE t (a int);\n'
 let server: Server
 let localTarget = ''
 let execMode: 'dump' | 'missing' = 'dump'
-// Set by a test to hold the dump inside the mock Docker exec.
 let gate: Promise<void> | null = null
 let onExec: (() => void) | null = null
 let out: string[] = []
@@ -93,7 +89,6 @@ beforeEach(() => {
   onExec = null
   console.log = (...args: unknown[]) => void out.push(args.join(' '))
   console.error = (...args: unknown[]) => void err.push(args.join(' '))
-  // No alert channel is configured; anything else reaching fetch is a target.
   globalThis.fetch = (async () => ({ ok: true, status: 201 }) as Response) as typeof fetch
 })
 
@@ -101,7 +96,6 @@ afterEach(() => {
   console.log = realLog
   console.error = realError
   globalThis.fetch = realFetch
-  // The job's DB password never reaches the log, whatever the outcome.
   for (const line of [...out, ...err]) {
     assert.ok(!line.includes(DB_PASSWORD), `DB password in log: ${line}`)
     assert.ok(!line.includes(TARGET_PASSWORD), `target password in log: ${line}`)

@@ -20,10 +20,6 @@ import {
   type Trigger,
 } from '../../lib/run-log.ts'
 
-// In-memory map of jobs currently running to when their run started: the
-// duplicate-run guard within one process and the UI's "running" state. A run
-// cut off by a restart is caught by the persisted run_started_at marker instead
-// (sweepInterruptedRuns).
 const runningJobs = new Map<string, string>()
 
 export function isRunning(id: string): boolean {
