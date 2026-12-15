@@ -5,7 +5,12 @@ import { tmpdir } from 'node:os'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import { uploadToWebdav } from '../../server/utils/backups.ts'
+import {
+  uploadToWebdav,
+  stalledMessage,
+  unansweredMessage,
+  UPLOAD_TIMEOUTS,
+} from '../../server/utils/backups.ts'
 
 const base = mkdtempSync(join(tmpdir(), 'srvkit-upload-'))
 after(() => rmSync(base, { recursive: true, force: true }))
@@ -39,17 +44,24 @@ const upload = (host: string, file: string, stallMs: number, responseMs: number)
   uploadToWebdav(host, 'alice', 's3cret', 'srvkit/db.tar.gz', file, { stallMs, responseMs })
 
 test('a slow but steady upload outlasting the stall timeout succeeds', async () => {
-  const file = archive(48 * 1024 * 1024)
+  const size = 48 * 1024 * 1024
+  const file = archive(size)
   let received = 0
   const started = Date.now()
   await withServer(
     (req, res) => {
+      // About 1 MB every 20 ms, so the pace is set by bytes, not by how fast
+      // the host's loopback happens to be.
+      let budget = 0
       const tick = setInterval(() => {
+        budget = received + 1024 * 1024
         req.resume()
-        setTimeout(() => req.pause(), 5)
-      }, 40)
+      }, 20)
       req.pause()
-      req.on('data', (c: Buffer) => (received += c.length))
+      req.on('data', (c: Buffer) => {
+        received += c.length
+        if (received >= budget) req.pause()
+      })
       req.on('end', () => {
         clearInterval(tick)
         res.writeHead(201).end()
@@ -57,8 +69,19 @@ test('a slow but steady upload outlasting the stall timeout succeeds', async () 
     },
     (host) => upload(host, file, 250, 5_000),
   )
-  assert.equal(received, 48 * 1024 * 1024)
+  assert.equal(received, size)
   assert.ok(Date.now() - started > 250, 'the body took longer than the stall timeout')
+})
+
+test('the messages read as the spec words them at the default limits', () => {
+  assert.equal(
+    stalledMessage(UPLOAD_TIMEOUTS.stallMs, 1.2 * 1024 ** 3, 2.9 * 1024 ** 3),
+    'Upload stalled — no progress for 60 s after 1.2 GB of 2.9 GB',
+  )
+  assert.equal(
+    unansweredMessage(UPLOAD_TIMEOUTS.responseMs),
+    'Upload sent, but the server did not answer within 5 min',
+  )
 })
 
 test('a server that stops reading mid-body aborts as stalled, naming the progress', async () => {
@@ -116,6 +139,22 @@ test('an error status from the server still fails the upload', async () => {
     },
     async (host) => {
       await assert.rejects(upload(host, file, 5_000, 5_000), /HTTP 507/)
+    },
+  )
+})
+
+test('an early answer leaves no upload timer running', async () => {
+  const file = archive(32 * 1024 * 1024)
+  const timers = () => process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length
+  const before = timers()
+  await withServer(
+    (_req, res) => {
+      res.writeHead(413).end() // before reading any of the body
+    },
+    async (host) => {
+      await assert.rejects(upload(host, file, 60_000, 60_000), /HTTP 413/)
+      await new Promise((r) => setImmediate(r))
+      assert.equal(timers(), before)
     },
   )
 })

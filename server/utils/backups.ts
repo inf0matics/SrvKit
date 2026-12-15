@@ -450,7 +450,18 @@ export interface UploadTimeouts {
   responseMs: number
 }
 
-const UPLOAD_TIMEOUTS: UploadTimeouts = { stallMs: 60_000, responseMs: 5 * 60_000 }
+export const UPLOAD_TIMEOUTS: UploadTimeouts = { stallMs: 60_000, responseMs: 5 * 60_000 }
+
+export function stalledMessage(stallMs: number, sent: number, size: number): string {
+  return (
+    `Upload stalled — no progress for ${stallMs / 1000} s ` +
+    `after ${formatBytes(sent)} of ${formatBytes(size)}`
+  )
+}
+
+export function unansweredMessage(responseMs: number): string {
+  return `Upload sent, but the server did not answer within ${formatInterval(responseMs / 1000)}`
+}
 
 /**
  * Upload a file to the target's WebDAV share at `destPath` (relative to the
@@ -494,16 +505,17 @@ export async function uploadToWebdav(
   // gap between reads means the upload has stopped moving.
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
+  // A server may answer before taking the whole body; fetch can keep pulling
+  // after that, and a pull must not re-arm a timer nobody will clear.
+  let settled = false
   const abortAfter = (ms: number, message: () => string) => {
     clearTimeout(timer)
+    if (settled) return
     timer = setTimeout(() => controller.abort(new Error(message())), ms)
   }
   let sent = 0
-  const stalled = () =>
-    `Upload stalled — no progress for ${timeouts.stallMs / 1000} s ` +
-    `after ${formatBytes(sent)} of ${formatBytes(size)}`
-  const unanswered = () =>
-    `Upload sent, but the server did not answer within ${formatInterval(timeouts.responseMs / 1000)}`
+  const stalled = () => stalledMessage(timeouts.stallMs, sent, size)
+  const unanswered = () => unansweredMessage(timeouts.responseMs)
 
   const file = (Readable.toWeb(createReadStream(srcFile)) as ReadableStream<Uint8Array>).getReader()
   const body = new ReadableStream<Uint8Array>(
@@ -539,7 +551,9 @@ export async function uploadToWebdav(
   } catch (e) {
     throw controller.signal.aborted ? controller.signal.reason : e
   } finally {
+    settled = true
     clearTimeout(timer)
+    file.cancel().catch(() => {}) // closes the archive if the body was cut short
   }
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}`)
