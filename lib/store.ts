@@ -105,6 +105,12 @@ export interface JobRecord extends JobInput {
   /** When this job last had an alert sent for it — the repeat-reminder clock. */
   lastAlertAt: string | null
   /**
+   * Start of the run in progress, null when idle. Set before any work and
+   * cleared with the result, so a marker left at startup means the process
+   * died mid-run.
+   */
+  runStartedAt: string | null
+  /**
    * Why the last retention pass could not clean up, or null when it was fine.
    * A cleanup failure deliberately leaves the run green, so without this the
    * only trace is a container log line nobody reads while the target fills up.
@@ -195,6 +201,9 @@ export interface Store {
   setJobAlertSent(id: string, at: string | null): void
   listIncidents(): Incident[]
   deleteJob(id: string): boolean
+  /** Mark a run as in progress (an ISO start), or clear the marker with null. */
+  setRunStarted(id: string, at: string | null): void
+  /** Record a finished run; also clears the in-progress marker. */
   recordRun(id: string, run: RunResult): void
   listPeers(): PeerRecord[]
   createPeer(name: string, token: string, ip: string): PeerRecord
@@ -247,6 +256,7 @@ interface JobRow {
   lastSuccessAt: string | null
   lastAlertAt: string | null
   lastCleanupError: string | null
+  runStartedAt: string | null
 }
 
 function rowToJob(row: JobRow): JobRecord {
@@ -329,7 +339,8 @@ export function openStore(path: string): Store {
        last_cleanup_error TEXT,
        failed_runs INTEGER NOT NULL DEFAULT 0,
        last_success_at TEXT,
-       last_alert_at TEXT
+       last_alert_at TEXT,
+       run_started_at TEXT
      )`,
   )
   // Migrate job tables created before later columns existed.
@@ -375,7 +386,7 @@ export function openStore(path: string): Store {
   if (!jobColNames.includes('failed_runs')) {
     db.exec('ALTER TABLE jobs ADD COLUMN failed_runs INTEGER NOT NULL DEFAULT 0')
   }
-  for (const col of ['last_success_at', 'last_alert_at']) {
+  for (const col of ['last_success_at', 'last_alert_at', 'run_started_at']) {
     if (!jobColNames.includes(col)) {
       db.exec(`ALTER TABLE jobs ADD COLUMN ${col} TEXT`)
     }
@@ -475,7 +486,8 @@ export function openStore(path: string): Store {
                    last_status AS lastStatus, last_error AS lastError,
                    last_bytes AS lastBytes, failed_runs AS failedRuns,
                    last_cleanup_error AS lastCleanupError,
-                   last_success_at AS lastSuccessAt, last_alert_at AS lastAlertAt`
+                   last_success_at AS lastSuccessAt, last_alert_at AS lastAlertAt,
+                   run_started_at AS runStartedAt`
   const listJobsStmt = db.prepare(`SELECT ${jobCols} FROM jobs ORDER BY created_at`)
   const getJobStmt = db.prepare(`SELECT ${jobCols} FROM jobs WHERE id = ?`)
   const insertJobStmt = db.prepare(
@@ -513,9 +525,11 @@ export function openStore(path: string): Store {
     `UPDATE jobs SET last_run_at = ?, last_status = ?, last_error = ?,
        last_bytes = ?,
        failed_runs = CASE WHEN ? = 'failed' THEN failed_runs + 1 ELSE 0 END,
-       last_success_at = CASE WHEN ? = 'success' THEN ? ELSE last_success_at END
+       last_success_at = CASE WHEN ? = 'success' THEN ? ELSE last_success_at END,
+       run_started_at = NULL
      WHERE id = ?`,
   )
+  const setRunStartedStmt = db.prepare('UPDATE jobs SET run_started_at = ? WHERE id = ?')
   const setAlertSentStmt = db.prepare('UPDATE jobs SET last_alert_at = ? WHERE id = ?')
 
   // --- Peers ---
@@ -660,6 +674,7 @@ export function openStore(path: string): Store {
         lastSuccessAt: null,
         lastAlertAt: null,
         lastCleanupError: null,
+        runStartedAt: null,
       }
     },
 
@@ -714,6 +729,10 @@ export function openStore(path: string): Store {
     listIncidents: () => listIncidentsStmt.all() as unknown as Incident[],
 
     deleteJob: (id: string) => deleteJobStmt.run(id).changes > 0,
+
+    setRunStarted(id: string, at: string | null) {
+      setRunStartedStmt.run(at, id)
+    },
 
     recordRun(id: string, run: RunResult) {
       recordRunStmt.run(

@@ -89,6 +89,7 @@ test('an existing database upgrades in place, with no manual step', () => {
   assert.equal(job.keepVersions, 0, 'no cleanup, exactly as before')
   assert.equal(job.lastCleanupError, null)
   assert.equal(job.dateSuffix, true, 'the existing filename scheme is untouched')
+  assert.equal(job.runStartedAt, null, 'an existing job is idle, not mid-run')
 
   s.close()
   rmSync(path, { force: true })

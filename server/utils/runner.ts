@@ -11,8 +11,9 @@ import { dockerAvailable, pgDump, mysqlDump } from './docker.ts'
 import { handleRunResult } from './alerts.ts'
 import type { RunResult, JobRecord } from '../../lib/store.ts'
 
-// In-memory set of jobs currently running. Runtime-only (a run interrupted by a
-// restart should not look "running" forever — startup clears this naturally).
+// In-memory set of jobs currently running: the duplicate-run guard within one
+// process and the UI's "running" state. A run cut off by a restart is caught by
+// the persisted run_started_at marker instead (sweepInterruptedRuns).
 const runningJobs = new Set<string>()
 
 export function isRunning(id: string): boolean {
@@ -90,8 +91,11 @@ export async function runBackup(jobId: string): Promise<void> {
   // prune against each other's stale listings and can delete below keepVersions.
   if (runningJobs.has(jobId)) return
 
-  runningJobs.add(jobId)
   const at = new Date().toISOString()
+  // Persisted before any work: if the process dies mid-run, the startup sweep
+  // finds this marker and records the run as failed.
+  store().setRunStarted(jobId, at)
+  runningJobs.add(jobId)
   const work = mkdtempSync(join(tmpdir(), 'srvkit-run-'))
   // Record the result, then run the alert state machine (never throws).
   const finish = async (result: RunResult) => {
@@ -184,7 +188,59 @@ export async function runBackup(jobId: string): Promise<void> {
       await fail(`Upload failed: ${(e as Error).message}`, bytes)
     }
   } finally {
+    // recordRun already cleared the marker; this covers a run that recorded
+    // nothing, so a stale marker only ever means the process died.
+    try {
+      store().setRunStarted(jobId, null)
+    } catch {
+      // Never throws.
+    }
     rmSync(work, { recursive: true, force: true })
     runningJobs.delete(jobId)
+  }
+}
+
+/** The failure text for a run SrvKit did not live to finish. */
+export function interruptedError(startedAt: string): string {
+  const hhmm = new Date(startedAt).toISOString().slice(11, 16)
+  return (
+    `Interrupted — SrvKit stopped during the run (started ${hhmm} UTC). ` +
+    'Common causes: out of memory, container restart. ' +
+    "Check the container's memory limit and " +
+    "`docker inspect <srvkit> --format '{{.State.OOMKilled}}'`."
+  )
+}
+
+/**
+ * Startup sweep, before any trigger is armed: every run still marked in
+ * progress was cut off when the process died, so it is recorded as failed and
+ * goes through the normal alert state machine. Never throws.
+ */
+export async function sweepInterruptedRuns(): Promise<void> {
+  let jobs: JobRecord[]
+  try {
+    jobs = store().listJobs()
+  } catch (e) {
+    console.error('[backup] interrupted-run sweep failed:', (e as Error).message)
+    return
+  }
+  for (const job of jobs) {
+    if (!job.runStartedAt) continue
+    try {
+      const run: RunResult = {
+        at: job.runStartedAt,
+        status: 'failed',
+        error: interruptedError(job.runStartedAt),
+        bytes: null,
+      }
+      // recordRun clears the marker in the same statement.
+      store().recordRun(job.id, run)
+      await handleRunResult(job.id, run)
+    } catch (e) {
+      console.error(
+        `[backup] could not record interrupted run of job "${job.name}":`,
+        (e as Error).message,
+      )
+    }
   }
 }
