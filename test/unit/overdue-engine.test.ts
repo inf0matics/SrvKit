@@ -57,6 +57,7 @@ function cronJob(name = `Cockpit ${++counter}`): string {
     dateSuffix: false,
     timeSuffix: false,
     keepVersions: 0,
+    dumpFormat: 'plain',
     trigger: 'cron',
     container: 'pg',
     database: 'app',

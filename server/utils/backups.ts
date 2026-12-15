@@ -17,6 +17,7 @@ import {
 import type { JobInput, JobRecord } from '../../lib/store.ts'
 import { isSqliteFile, isWalDatabase } from '../../lib/sqlite-backup.ts'
 import { isValidCron } from '../../lib/cron.ts'
+import { isDumpFormat, type DumpFormat } from '../../lib/dump-format.ts'
 import { resolveWithin, isSafeRelPath } from '../../lib/paths.ts'
 import {
   isValidRetention,
@@ -99,6 +100,26 @@ function baseJobFields(body: Record<string, unknown> | null) {
 /** Empty PostgreSQL fields, shared by every non-postgres job. */
 const emptyPgFields = { container: '', database: '', dbUser: '', dbPassword: '' }
 
+/**
+ * A PostgreSQL job's dump format, `fallback` when the field is absent. Only
+ * PostgreSQL has one — every other type stores 'plain' and the field is ignored.
+ */
+function parseDumpFormat(
+  type: string,
+  raw: unknown,
+  fallback: DumpFormat,
+): DumpFormat {
+  if (type !== 'postgres') return 'plain'
+  if (raw === undefined || raw === null) return fallback
+  if (!isDumpFormat(raw)) {
+    throw refuseJobField({
+      field: 'dumpFormat',
+      message: 'Dump format must be plain or custom.',
+    })
+  }
+  return raw
+}
+
 /** Minimal create: just name + type. The job is created inactive, no source. */
 export function parseNewJob(body: Record<string, unknown> | null): JobInput {
   const { name, targetId, type } = baseJobFields(body)
@@ -113,6 +134,8 @@ export function parseNewJob(body: Record<string, unknown> | null): JobInput {
     dateSuffix: false,
     timeSuffix: false,
     keepVersions: 0,
+    // New jobs get the compact, binary-safe format; existing ones keep plain.
+    dumpFormat: parseDumpFormat(type, body?.dumpFormat, 'custom'),
     trigger: 'filewatcher',
     schedule: '',
     ...emptyPgFields,
@@ -199,6 +222,14 @@ export function parseJobInput(
     })
   }
 
+  // Absent means an older client: keep what the job already dumps as, so a save
+  // never changes a restore procedure nobody asked to change.
+  const dumpFormat = parseDumpFormat(
+    type,
+    body?.dumpFormat,
+    (excludeJobId && store().getJob(excludeJobId)?.dumpFormat) || 'plain',
+  )
+
   const includes = Array.isArray(body?.includes)
     ? (body.includes as unknown[])
         .filter((e): e is string => typeof e === 'string')
@@ -254,6 +285,7 @@ export function parseJobInput(
     dateSuffix,
     timeSuffix,
     keepVersions,
+    dumpFormat,
     trigger,
     schedule,
     ...pg,

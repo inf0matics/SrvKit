@@ -102,6 +102,7 @@ test('a PostgreSQL dump far larger than the memory budget is streamed to the tar
     dateSuffix: false,
     timeSuffix: false,
     keepVersions: 0,
+    dumpFormat: 'plain',
     trigger: 'cron',
     container: 'pg',
     database: 'app',

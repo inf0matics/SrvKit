@@ -2,6 +2,7 @@ import { request as httpRequest, type IncomingMessage } from 'node:http'
 import { existsSync, createWriteStream } from 'node:fs'
 import { Transform, Writable, type TransformCallback } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import type { DumpFormat } from '../../lib/dump-format.ts'
 
 // Minimal Docker Engine API client over the mounted unix socket. Used to list
 // running containers and run a database dump inside one of them — no docker CLI needed.
@@ -281,13 +282,19 @@ async function execDump(
 }
 
 /**
- * Run `pg_dump` inside `container`, streaming the SQL dump into `outFile`
- * (password via env). Resolves with the dump's size in bytes.
+ * Run `pg_dump` inside `container`, streaming the dump into `outFile`
+ * (password via env) — plain SQL, or pg_dump's custom format (`-Fc`).
+ * Resolves with the dump's size in bytes.
  */
-export function pgDump(opts: DumpOptions, outFile: string): Promise<number> {
+export function pgDump(
+  opts: DumpOptions,
+  outFile: string,
+  format: DumpFormat,
+): Promise<number> {
+  const formatArgs = format === 'custom' ? ['-Fc'] : []
   return execDump(
     opts.container,
-    ['pg_dump', '-U', opts.user, opts.database],
+    ['pg_dump', ...formatArgs, '-U', opts.user, opts.database],
     [`PGPASSWORD=${opts.password}`],
     'pg_dump',
     outFile,

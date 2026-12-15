@@ -7,6 +7,7 @@ import { driverForTarget, type TargetDriver } from './target-driver.ts'
 import { archivesToDelete, MIN_KEEP_VERSIONS } from '../../lib/retention.ts'
 import { createArchive, createFileArchive, contentBytes } from '../../lib/archive.ts'
 import { backupSqliteFile } from '../../lib/sqlite-backup.ts'
+import { dumpFileName } from '../../lib/dump-format.ts'
 import { dockerAvailable, pgDump, mysqlDump } from './docker.ts'
 import { handleRunResult } from './alerts.ts'
 import type { RunResult, JobRecord } from '../../lib/store.ts'
@@ -158,7 +159,9 @@ export async function runBackup(jobId: string, trigger: Trigger): Promise<void> 
     } else if (job.type === 'postgres' || job.type === 'mysql') {
       if (!dockerAvailable()) return fail('Docker socket not accessible')
       const isMysql = job.type === 'mysql'
-      const sqlName = job.name.replace(/[\\/]/g, '_') + '.sql'
+      // mysqldump has no other format; PostgreSQL dumps as the job says.
+      const format = isMysql ? 'plain' : job.dumpFormat
+      const dumpName = dumpFileName(job.name, format)
       const opts = {
         container: job.container,
         database: job.database,
@@ -167,16 +170,18 @@ export async function runBackup(jobId: string, trigger: Trigger): Promise<void> 
       }
       // Streamed straight to disk: a dump can be many times larger than the
       // memory the container is given.
-      const sqlPath = join(work, sqlName)
+      const dumpPath = join(work, dumpName)
       try {
-        bytes = isMysql ? await mysqlDump(opts, sqlPath) : await pgDump(opts, sqlPath)
+        bytes = isMysql
+          ? await mysqlDump(opts, dumpPath)
+          : await pgDump(opts, dumpPath, format)
       } catch (e) {
         // The mysql message already names the resolved binary (or that none was found).
         return fail(`${isMysql ? 'Dump' : 'pg_dump'} failed: ${(e as Error).message}`)
       }
       if (bytes === 0) return fail(EMPTY, 0)
       try {
-        await createFileArchive(work, sqlName, tarPath)
+        await createFileArchive(work, dumpName, tarPath)
       } catch (e) {
         return fail(`Archive failed: ${(e as Error).message}`)
       }

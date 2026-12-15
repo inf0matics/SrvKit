@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
+import type { DumpFormat } from './dump-format.ts'
 
 /**
  * The whole of SrvKit's auth state lives in a single key/value `config` table:
@@ -65,6 +66,11 @@ export interface JobInput {
    * decide on their own whether a run overwrites or adds a file.
    */
   keepVersions: number
+  /**
+   * PostgreSQL: pg_dump output format. Every other type stores 'plain' and
+   * ignores it.
+   */
+  dumpFormat: DumpFormat
   /** What fires the job: 'filewatcher' or 'cron'. (Files = always filewatcher.) */
   trigger: string
   /** PostgreSQL: Docker container to run pg_dump in. */
@@ -240,6 +246,7 @@ interface JobRow {
   dateSuffix: number
   timeSuffix: number
   keepVersions: number
+  dumpFormat: DumpFormat
   trigger: string
   container: string
   database: string
@@ -326,6 +333,7 @@ export function openStore(path: string): Store {
        date_suffix INTEGER NOT NULL DEFAULT 0,
        time_suffix INTEGER NOT NULL DEFAULT 0,
        keep_versions INTEGER NOT NULL DEFAULT 0,
+       dump_format TEXT NOT NULL DEFAULT 'plain',
        "trigger" TEXT NOT NULL DEFAULT 'filewatcher',
        container TEXT NOT NULL DEFAULT '',
        database TEXT NOT NULL DEFAULT '',
@@ -368,6 +376,10 @@ export function openStore(path: string): Store {
   // 0 = no cleanup, so every job that predates retention keeps behaving as it did.
   if (!jobColNames.includes('keep_versions')) {
     db.exec('ALTER TABLE jobs ADD COLUMN keep_versions INTEGER NOT NULL DEFAULT 0')
+  }
+  // Plain, so an existing PostgreSQL job's restore procedure does not change under it.
+  if (!jobColNames.includes('dump_format')) {
+    db.exec("ALTER TABLE jobs ADD COLUMN dump_format TEXT NOT NULL DEFAULT 'plain'")
   }
   if (jobColNames.includes('excludes') && !jobColNames.includes('includes')) {
     db.exec('ALTER TABLE jobs RENAME COLUMN excludes TO includes')
@@ -493,7 +505,7 @@ export function openStore(path: string): Store {
   const jobCols = `id, target_id AS targetId, name, type, source_path AS sourcePath,
                    includes, output, subdirectory, date_suffix AS dateSuffix,
                    time_suffix AS timeSuffix, keep_versions AS keepVersions,
-                   "trigger", container, database,
+                   dump_format AS dumpFormat, "trigger", container, database,
                    db_user AS dbUser, db_password AS dbPassword, schedule,
                    active, alert_state AS alertState,
                    incident_since AS incidentSince, enabled, created_at AS createdAt,
@@ -508,15 +520,16 @@ export function openStore(path: string): Store {
   const insertJobStmt = db.prepare(
     `INSERT INTO jobs
        (id, target_id, name, type, source_path, includes, output, subdirectory,
-        date_suffix, time_suffix, keep_versions, "trigger", container, database,
-        db_user, db_password, schedule, created_at, schedule_since)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        date_suffix, time_suffix, keep_versions, dump_format, "trigger", container,
+        database, db_user, db_password, schedule, created_at, schedule_since)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
   const updateJobStmt = db.prepare(
     `UPDATE jobs SET target_id = ?, name = ?, type = ?, source_path = ?,
        includes = ?, output = ?, subdirectory = ?, date_suffix = ?,
-       time_suffix = ?, keep_versions = ?, "trigger" = ?, container = ?,
-       database = ?, db_user = ?, db_password = ?, schedule = ? WHERE id = ?`,
+       time_suffix = ?, keep_versions = ?, dump_format = ?, "trigger" = ?,
+       container = ?, database = ?, db_user = ?, db_password = ?, schedule = ?
+     WHERE id = ?`,
   )
   const setActiveStmt = db.prepare('UPDATE jobs SET active = ? WHERE id = ?')
   const setCleanupErrorStmt = db.prepare(
@@ -666,6 +679,7 @@ export function openStore(path: string): Store {
         input.dateSuffix ? 1 : 0,
         input.timeSuffix ? 1 : 0,
         input.keepVersions,
+        input.dumpFormat,
         input.trigger,
         input.container,
         input.database,
@@ -710,6 +724,7 @@ export function openStore(path: string): Store {
           input.dateSuffix ? 1 : 0,
           input.timeSuffix ? 1 : 0,
           input.keepVersions,
+          input.dumpFormat,
           input.trigger,
           input.container,
           input.database,

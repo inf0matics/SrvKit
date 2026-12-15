@@ -13,6 +13,7 @@ const sample = {
   dateSuffix: false,
   timeSuffix: false,
   keepVersions: 0,
+  dumpFormat: 'plain',
   trigger: 'filewatcher',
   container: '',
   database: '',
@@ -230,5 +231,18 @@ test('lastCleanupError starts null and round-trips', () => {
   assert.equal(s.listJobs()[0]!.lastCleanupError, 'HTTP 403')
   s.setJobCleanupError(id, null)
   assert.equal(s.getJob(id)?.lastCleanupError, null)
+  s.close()
+})
+
+/* ---- dump format (spec 11.02) ---- */
+
+test('dumpFormat round-trips through create, get, list and update', () => {
+  const s = openStore(':memory:')
+  const pg = { ...sample, type: 'postgres', dumpFormat: 'custom' as const }
+  const { id } = s.createJob(pg)
+  assert.equal(s.getJob(id)?.dumpFormat, 'custom')
+  assert.equal(s.listJobs()[0]!.dumpFormat, 'custom')
+  s.updateJob(id, { ...pg, dumpFormat: 'plain' })
+  assert.equal(s.getJob(id)?.dumpFormat, 'plain')
   s.close()
 })

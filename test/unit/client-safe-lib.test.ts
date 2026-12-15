@@ -15,7 +15,12 @@ const repo = join(dirname(fileURLToPath(import.meta.url)), '../..')
  *
  * Add a module to this list only when the client actually imports it.
  */
-const CLIENT_IMPORTED = ['lib/retention.ts', 'lib/jobRefusals.ts', 'lib/bytes.ts']
+const CLIENT_IMPORTED = [
+  'lib/retention.ts',
+  'lib/jobRefusals.ts',
+  'lib/bytes.ts',
+  'lib/dump-format.ts',
+]
 
 for (const rel of CLIENT_IMPORTED) {
   test(`${rel} stays free of Node built-ins so the client can import it`, () => {

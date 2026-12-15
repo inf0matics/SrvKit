@@ -7,6 +7,7 @@ import {
 } from '~~/lib/retention'
 import { targetArchivePath } from '~/utils/targetPath'
 import { formatLastRun } from '~/utils/cron'
+import { restoreCommand, type DumpFormat } from '~~/lib/dump-format'
 
 import { matchesDbImage, dbTypeLabel } from '~/utils/containers'
 
@@ -24,6 +25,8 @@ interface Job {
   dateSuffix: boolean
   timeSuffix: boolean
   keepVersions: number
+  dumpFormat: DumpFormat
+  active: boolean
   trigger: string
   container: string
   database: string
@@ -79,6 +82,7 @@ const form = reactive({
   timeSuffix: false,
   retentionMode: 'off' as RetentionMode,
   keepVersions: 7,
+  dumpFormat: 'custom' as DumpFormat,
   trigger: 'filewatcher',
   container: '',
   database: '',
@@ -91,6 +95,7 @@ const includes = ref<string[]>([])
 // rewrite a filename scheme the user never touched.
 const loadedMode = ref<RetentionMode>('off')
 const loadedName = ref('')
+const loadedDumpFormat = ref<DumpFormat | null>(null)
 const hasDbPassword = ref(false)
 const walDetected = ref(false)
 
@@ -115,6 +120,9 @@ watch(
     form.container = j.container
     form.database = j.database
     form.dbUser = j.dbUser
+    form.dumpFormat = j.dumpFormat
+    // Only a job that has already been saved has runs a switch could surprise.
+    loadedDumpFormat.value = j.active ? j.dumpFormat : null
     form.schedule = j.schedule
     hasDbPassword.value = j.hasDbPassword
     includes.value = j.includes
@@ -229,6 +237,23 @@ const archive = computed(() =>
   }),
 )
 
+// PostgreSQL: how to restore an archive of this job, in its own names. The
+// date/time part differs per archive, so it stays a placeholder.
+const restoreHint = computed(() =>
+  restoreCommand(
+    {
+      name: form.name || 'job',
+      dbUser: form.dbUser,
+      database: form.database,
+      dumpFormat: form.dumpFormat,
+    },
+    `${form.name || 'job'}${retention.value.dateSuffix ? '_…' : ''}.tar.gz`,
+  ),
+)
+const dumpFormatSwitched = computed(
+  () => !!loadedDumpFormat.value && form.dumpFormat !== loadedDumpFormat.value,
+)
+
 const saving = ref(false)
 const saveError = ref('')
 
@@ -327,6 +352,7 @@ async function save() {
         dateSuffix: retention.value.dateSuffix,
         timeSuffix: retention.value.timeSuffix,
         keepVersions: retention.value.keepVersions,
+        dumpFormat: form.dumpFormat,
         trigger: form.trigger,
         container: form.container,
         database: form.database,
@@ -536,6 +562,25 @@ async function save() {
             {{ fieldError('dbPassword') }}
           </p>
         </label>
+
+        <!-- mysqldump has no equivalent, so only PostgreSQL offers a choice. -->
+        <fieldset v-if="form.type === 'postgres'" class="field dump-format" data-testid="dump-format">
+          <legend>Dump format</legend>
+          <label class="radio">
+            <input v-model="form.dumpFormat" type="radio" name="dump-format" value="custom">
+            <span>Custom — compressed, binary-safe. Restore with pg_restore. Recommended.</span>
+          </label>
+          <label class="radio">
+            <input v-model="form.dumpFormat" type="radio" name="dump-format" value="plain">
+            <span>Plain SQL — readable text. Restore with psql. Large for binary data.</span>
+          </label>
+          <p class="tsp-muted hint">
+            Restore: <code data-testid="restore-hint">{{ restoreHint }}</code>
+          </p>
+          <p v-if="dumpFormatSwitched" class="tsp-muted hint" data-testid="dump-format-note">
+            The new format takes effect on the next run.
+          </p>
+        </fieldset>
         <div class="field" :class="{ invalid: fieldInvalid('schedule') }">
           <span class="label">Schedule (cron)</span>
           <CronField v-model="form.schedule" />
@@ -734,14 +779,16 @@ async function save() {
   margin-top: 8px;
 }
 
-.retention {
+.retention,
+.dump-format {
   border: 1px solid var(--tsp-border);
   border-radius: var(--tsp-radius);
   padding: 12px 14px 4px;
   margin-bottom: 0.9rem;
 }
 
-.retention legend {
+.retention legend,
+.dump-format legend {
   padding: 0 6px;
   font-size: 0.85rem;
   font-weight: 600;

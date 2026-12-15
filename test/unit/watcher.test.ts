@@ -35,6 +35,7 @@ function makeJob(overrides: JobOverrides) {
     dateSuffix: false,
     timeSuffix: false,
     keepVersions: 0,
+    dumpFormat: 'plain',
     trigger: 'filewatcher',
     container: '',
     database: '',

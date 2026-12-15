@@ -78,6 +78,7 @@ const base: Omit<JobInput, 'targetId' | 'name' | 'type' | 'sourcePath'> = {
   dateSuffix: false,
   timeSuffix: false,
   keepVersions: 0,
+  dumpFormat: 'plain',
   trigger: 'filewatcher',
   container: '',
   database: '',

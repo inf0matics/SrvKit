@@ -1,11 +1,12 @@
 import { test, before, after, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { Readable, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { list } from 'tar'
 
 // Configure the environment before importing modules that read it.
 const base = mkdtempSync(join(tmpdir(), 'srvkit-docker-'))
@@ -14,6 +15,7 @@ process.env.DATABASE_PATH = join(base, 'db.sqlite')
 process.env.ENCRYPTION_KEY = 'docker-test-key'
 process.env.BACKUP_SOURCES_DIR = join(base, 'sources')
 process.env.DOCKER_SOCKET = socketPath
+process.env.BACKUP_TARGETS_DIR = join(base, 'targets')
 
 const {
   DockerDemux,
@@ -184,14 +186,25 @@ test('listRunningContainers strips the leading slash from names', async () => {
 })
 
 test('pgDump streams the SQL dump into the output file', async () => {
-  const bytes = await pgDump({ container: 'pg', database: 'app', user: 'u', password: 'p' }, out())
+  const bytes = await pgDump(
+    { container: 'pg', database: 'app', user: 'u', password: 'p' },
+    out(),
+    'plain',
+  )
   assert.equal(readFileSync(out(), 'utf8'), 'DUMP for pg')
   assert.equal(bytes, 'DUMP for pg'.length)
+  assert.deepEqual(lastExec().Cmd, ['pg_dump', '-U', 'u', 'app'])
+})
+
+test('pgDump in custom format passes -Fc', async () => {
+  await pgDump({ container: 'pg', database: 'app', user: 'u', password: 'p' }, out(), 'custom')
+  assert.deepEqual(lastExec().Cmd, ['pg_dump', '-Fc', '-U', 'u', 'app'])
 })
 
 test('pgDump throws on a non-zero exit with stderr detail', async () => {
   await assert.rejects(
-    () => pgDump({ container: 'bad', database: 'app', user: 'u', password: 'p' }, out()),
+    () =>
+      pgDump({ container: 'bad', database: 'app', user: 'u', password: 'p' }, out(), 'plain'),
     /pg_dump exited 1.*password authentication failed/,
   )
 })
@@ -266,6 +279,7 @@ test('runBackup runs a PostgreSQL job and uploads the archive', async () => {
     dateSuffix: false,
     timeSuffix: false,
     keepVersions: 0,
+    dumpFormat: 'plain',
     trigger: 'filewatcher',
     container: 'pg',
     database: 'app',
@@ -306,6 +320,7 @@ test('runBackup runs a MySQL job against MariaDB 11 and uploads the archive', as
     dateSuffix: false,
     timeSuffix: false,
     keepVersions: 0,
+    dumpFormat: 'plain',
     trigger: 'cron',
     container: 'mariadb11',
     database: 'app',
@@ -346,6 +361,7 @@ test('runBackup fails a MySQL job with no dump binary and uploads nothing', asyn
     dateSuffix: false,
     timeSuffix: false,
     keepVersions: 0,
+    dumpFormat: 'plain',
     trigger: 'cron',
     container: 'nodump',
     database: 'app',
@@ -393,6 +409,7 @@ test('runBackup fails a MySQL job whose dump is empty and uploads nothing', asyn
     dateSuffix: false,
     timeSuffix: false,
     keepVersions: 0,
+    dumpFormat: 'plain',
     trigger: 'cron',
     container: 'emptydump',
     database: 'app',
@@ -438,6 +455,7 @@ test('runBackup records the dump byte count on a successful MySQL run', async ()
     dateSuffix: false,
     timeSuffix: false,
     keepVersions: 0,
+    dumpFormat: 'plain',
     trigger: 'cron',
     container: 'mysql8',
     database: 'app',
@@ -452,4 +470,60 @@ test('runBackup records the dump byte count on a successful MySQL run', async ()
   const job = store().getJob(jobId)
   assert.equal(job?.lastStatus, 'success')
   assert.equal(job?.lastBytes, 'DUMP for mysql8'.length)
+})
+
+/** Run a PostgreSQL job in `dumpFormat` into a local target; return the archive's entries. */
+async function pgArchiveEntries(name: string, dumpFormat: 'plain' | 'custom') {
+  const rootDir = `pg-${dumpFormat}`
+  mkdirSync(join(base, 'targets', rootDir), { recursive: true })
+  const targetId = store().createTarget({
+    name: `Local ${dumpFormat}`,
+    type: 'local',
+    host: '',
+    username: '',
+    password: '',
+    rootDir,
+  }).id
+  const jobId = store().createJob({
+    targetId,
+    name,
+    type: 'postgres',
+    sourcePath: '',
+    includes: [],
+    output: 'single',
+    subdirectory: '',
+    dateSuffix: false,
+    timeSuffix: false,
+    keepVersions: 0,
+    dumpFormat,
+    trigger: 'cron',
+    container: 'pg',
+    database: 'app',
+    dbUser: 'postgres',
+    dbPassword: encryptPassword('s3cret'),
+    schedule: '0 3 * * *',
+  }).id
+
+  await runBackup(jobId, 'manual')
+
+  assert.equal(store().getJob(jobId)?.lastStatus, 'success')
+  const entries: string[] = []
+  await list({
+    file: join(base, 'targets', rootDir, `${name}.tar.gz`),
+    onentry: (e) => entries.push(e.path.replace(/^\.\//, '')),
+  })
+  return entries
+}
+
+test('a plain PostgreSQL job dumps SQL and archives <name>.sql', async () => {
+  const entries = await pgArchiveEntries('Plainjob', 'plain')
+  assert.deepEqual(lastExec().Cmd, ['pg_dump', '-U', 'postgres', 'app'])
+  assert.deepEqual(entries, ['Plainjob.sql'])
+})
+
+test('a custom PostgreSQL job dumps with -Fc and archives <name>.dump', async () => {
+  const entries = await pgArchiveEntries('Cockpit', 'custom')
+  assert.deepEqual(lastExec().Cmd, ['pg_dump', '-Fc', '-U', 'postgres', 'app'])
+  // Same archive name either way, so retention and the target layout are unchanged.
+  assert.deepEqual(entries, ['Cockpit.dump'])
 })
