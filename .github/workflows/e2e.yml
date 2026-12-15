@@ -1,8 +1,10 @@
 name: e2e
 
-# Merge gate — runs on every push and every PR.
+# Merge gate — runs on every push to main and every PR. Not on release tags:
+# a tag points at a commit that was already tested on main.
 on:
   push:
+    branches: [main]
   pull_request:
 
 jobs:
