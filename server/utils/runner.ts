@@ -211,34 +211,37 @@ function interruptedError(startedAt: string): string {
 }
 
 /**
- * Startup sweep, before any trigger is armed: every run still marked in
- * progress was cut off when the process died, so it is recorded as failed and
- * goes through the normal alert state machine. Never throws.
+ * Startup sweep: every run still marked in progress was cut off when the
+ * process died, so it is recorded as failed and goes through the normal alert
+ * state machine. Recording is synchronous, so it is complete when this returns
+ * and triggers can be armed straight away; the returned promise settles once
+ * the alerts are sent, which must not hold up arming. Never throws.
  */
-export async function sweepInterruptedRuns(): Promise<void> {
-  let jobs: JobRecord[]
+export function sweepInterruptedRuns(): Promise<void> {
+  const recorded: { jobId: string; run: RunResult }[] = []
   try {
-    jobs = store().listJobs()
+    for (const job of store().listJobs()) {
+      if (!job.runStartedAt) continue
+      try {
+        const run: RunResult = {
+          at: job.runStartedAt,
+          status: 'failed',
+          error: interruptedError(job.runStartedAt),
+          bytes: null,
+        }
+        store().recordRun(job.id, run)
+        recorded.push({ jobId: job.id, run })
+      } catch (e) {
+        console.error(
+          `[backup] could not record interrupted run of job "${job.name}":`,
+          (e as Error).message,
+        )
+      }
+    }
   } catch (e) {
     console.error('[backup] interrupted-run sweep failed:', (e as Error).message)
-    return
   }
-  for (const job of jobs) {
-    if (!job.runStartedAt) continue
-    try {
-      const run: RunResult = {
-        at: job.runStartedAt,
-        status: 'failed',
-        error: interruptedError(job.runStartedAt),
-        bytes: null,
-      }
-      store().recordRun(job.id, run)
-      await handleRunResult(job.id, run)
-    } catch (e) {
-      console.error(
-        `[backup] could not record interrupted run of job "${job.name}":`,
-        (e as Error).message,
-      )
-    }
-  }
+  return (async () => {
+    for (const { jobId, run } of recorded) await handleRunResult(jobId, run)
+  })()
 }

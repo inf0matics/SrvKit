@@ -211,3 +211,29 @@ test('with no stale markers the sweep does nothing', async () => {
   assert.deepEqual(store().listJobs(), before)
   assert.equal(sent.length, 0)
 })
+
+test('every interrupted run is recorded before the first alert is awaited', async () => {
+  const a = postgresJob('slow-alert-a')
+  const b = postgresJob('slow-alert-b')
+  store().setRunStarted(a, '2026-12-05T03:00:00.000Z')
+  store().setRunStarted(b, '2026-12-05T03:30:00.000Z')
+  // A channel that hangs: arming triggers must not wait on it.
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  globalThis.fetch = (async (_url: string, init: { body: string }) => {
+    await gate
+    sent.push((JSON.parse(init.body) as { text: string }).text)
+    return { ok: true, status: 200, json: async () => ({}) } as Response
+  }) as typeof fetch
+
+  const alerts = sweepInterruptedRuns()
+
+  for (const id of [a, b]) {
+    const job = store().getJob(id)!
+    assert.equal(job.lastStatus, 'failed')
+    assert.equal(job.runStartedAt, null)
+  }
+  release()
+  await alerts
+  assert.equal(sent.length, 2, 'both incidents still alert')
+})

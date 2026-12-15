@@ -6,9 +6,10 @@ import { sweepInterruptedRuns } from '../utils/runner.ts'
 // before any trigger can start a new run of the same job. Then re-arm every
 // active job's trigger: filewatchers for Files/SQLite jobs and cron schedules
 // for PostgreSQL jobs. No backup runs until a watched file changes or a
-// schedule fires.
-export default defineNitroPlugin(async () => {
-  await sweepInterruptedRuns()
+// schedule fires. Nitro does not await plugins, and a slow alert channel must
+// not delay arming, so the sweep's alerts finish in the background.
+export default defineNitroPlugin(() => {
+  void sweepInterruptedRuns()
   registerAllJobs()
   registerAllCrons()
 })
