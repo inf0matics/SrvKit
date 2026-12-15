@@ -20,6 +20,29 @@ test.describe.serial('backup overdue', () => {
     return r.json()
   }
 
+  const withDb = <T>(fn: (db: DatabaseSync) => T): T => {
+    const db = new DatabaseSync(DB)
+    try {
+      return fn(db)
+    } finally {
+      db.close()
+    }
+  }
+  const backdate = () =>
+    withDb((db) =>
+      db
+        .prepare('UPDATE jobs SET schedule_since = ? WHERE id = ?')
+        .run(new Date(Date.now() - 3 * 86_400_000).toISOString(), jobId),
+    )
+  // The PUT and enabled handlers must reset the baseline, or old fire times count as missed.
+  const expectFreshBaseline = (what: string) => {
+    const row = withDb((db) =>
+      db.prepare('SELECT schedule_since FROM jobs WHERE id = ?').get(jobId),
+    ) as { schedule_since: string | null }
+    const age = Date.now() - Date.parse(row.schedule_since ?? '')
+    expect(age, `${what} resets schedule_since`).toBeLessThan(60_000)
+  }
+
   test.beforeAll(async ({ browser }) => {
     page = await browser.newPage()
     await page.goto('/')
@@ -65,12 +88,14 @@ test.describe.serial('backup overdue', () => {
         },
       }),
     )
-    const db = new DatabaseSync(DB)
-    db.prepare('UPDATE jobs SET schedule_since = ? WHERE id = ?').run(
-      new Date(Date.now() - 3 * 86_400_000).toISOString(),
-      jobId,
-    )
-    db.close()
+    expectFreshBaseline('saving a cron schedule')
+    const setEnabled = (enabled: boolean) =>
+      page.request.post(`/api/backups/jobs/${jobId}/enabled`, { data: { enabled } })
+    await ok(await setEnabled(false))
+    backdate()
+    await ok(await setEnabled(true))
+    expectFreshBaseline('re-enabling')
+    backdate()
   })
 
   test.afterAll(async () => {

@@ -83,6 +83,25 @@ test('the first overdue check opens the incident with one message', async () => 
   ])
 })
 
+test('a run recorded while an earlier alert is being sent is not reported overdue', async () => {
+  const a = cronJob()
+  const b = cronJob()
+  const mock = globalThis.fetch
+  let first = true
+  globalThis.fetch = (async (url: string, init: { body: string }) => {
+    if (first) {
+      first = false
+      const text = (JSON.parse(init.body) as { text: string }).text
+      const other = text.includes(`"${store().getJob(a)!.name}"`) ? b : a
+      store().recordRun(other, { at: iso(15, 3, 32), status: 'success', error: null, bytes: 1 })
+    }
+    return mock(url, init as RequestInit)
+  }) as typeof fetch
+
+  await checkOverdueJobs(at(15, 3, 31))
+  assert.equal(sent.length, 1, 'only the job still silent at check time is alerted')
+})
+
 test('checking again 5 minutes later sends nothing; a successful run recovers', async () => {
   const id = cronJob()
   await checkOverdueJobs(at(15, 3, 31))

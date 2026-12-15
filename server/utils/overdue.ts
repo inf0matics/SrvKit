@@ -25,7 +25,10 @@ export function syncScheduleSince(before: JobRecord, after: JobRecord, now = new
 
 export async function checkOverdueJobs(now = new Date()): Promise<void> {
   try {
-    for (const job of store().listJobs()) {
+    for (const { id } of store().listJobs()) {
+      // Re-read each job: an earlier alert's dispatch may have let a run record.
+      const job = store().getJob(id)
+      if (!job) continue
       const expected = overdueSince(job, now)
       if (expected) await handleOverdue(job.id, expected, now)
     }
