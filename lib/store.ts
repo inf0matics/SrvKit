@@ -377,7 +377,6 @@ export function openStore(path: string): Store {
   if (!jobColNames.includes('keep_versions')) {
     db.exec('ALTER TABLE jobs ADD COLUMN keep_versions INTEGER NOT NULL DEFAULT 0')
   }
-  // Plain, so an existing PostgreSQL job's restore procedure does not change under it.
   if (!jobColNames.includes('dump_format')) {
     db.exec("ALTER TABLE jobs ADD COLUMN dump_format TEXT NOT NULL DEFAULT 'plain'")
   }

@@ -49,7 +49,6 @@ const filesBody = (over: Record<string, unknown> = {}) => ({
   ...over,
 })
 
-/** The 400 the handler turns a refusal into, or null when accepted. */
 function statusOf(fn: () => unknown): number | null {
   try {
     fn()
@@ -58,8 +57,6 @@ function statusOf(fn: () => unknown): number | null {
     return (e as { statusCode?: number }).statusCode ?? -1
   }
 }
-
-/* ---- create (the Add Job modal) ---- */
 
 test('a new PostgreSQL job defaults to custom format', () => {
   assert.equal(parseNewJob({ targetId, name: 'New', type: 'postgres' }).dumpFormat, 'custom')
@@ -84,14 +81,10 @@ test('create ignores the dump format for every non-PostgreSQL type', () => {
   }
 })
 
-/* ---- save (the edit page) ---- */
-
-test('save rejects dumpFormat "tar" with 400', () => {
-  assert.equal(statusOf(() => parseJobInput(pgBody({ dumpFormat: 'tar' }))), 400)
-})
-
-test('save rejects a dump format that is not a string', () => {
-  assert.equal(statusOf(() => parseJobInput(pgBody({ dumpFormat: 1 }))), 400)
+test('save rejects dumpFormat "tar" (or any non-format) with 400', () => {
+  for (const dumpFormat of ['tar', 1]) {
+    assert.equal(statusOf(() => parseJobInput(pgBody({ dumpFormat }))), 400, String(dumpFormat))
+  }
 })
 
 test('save stores the chosen dump format', () => {
@@ -105,7 +98,6 @@ test('save ignores the dump format for a files job', () => {
 })
 
 test('a save that leaves the field out keeps the stored format', () => {
-  // An older client predates the field: it must not flip an existing job.
   for (const stored of ['plain', 'custom'] as const) {
     const job = store().createJob({
       ...parseNewJob({ targetId, name: `Keep-${stored}`, type: 'postgres' }),
@@ -115,8 +107,6 @@ test('a save that leaves the field out keeps the stored format', () => {
     assert.equal(input.dumpFormat, stored)
   }
 })
-
-/* ---- names shown to the operator ---- */
 
 test('the file inside the archive is <name>.sql or <name>.dump', () => {
   assert.equal(dumpFileName('Cockpit', 'plain'), 'Cockpit.sql')

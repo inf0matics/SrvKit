@@ -283,8 +283,7 @@ async function execDump(
 
 /**
  * Run `pg_dump` inside `container`, streaming the dump into `outFile`
- * (password via env) — plain SQL, or pg_dump's custom format (`-Fc`).
- * Resolves with the dump's size in bytes.
+ * (password via env). Resolves with the dump's size in bytes.
  */
 export function pgDump(
   opts: DumpOptions,

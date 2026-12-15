@@ -193,12 +193,6 @@ test('pgDump streams the SQL dump into the output file', async () => {
   )
   assert.equal(readFileSync(out(), 'utf8'), 'DUMP for pg')
   assert.equal(bytes, 'DUMP for pg'.length)
-  assert.deepEqual(lastExec().Cmd, ['pg_dump', '-U', 'u', 'app'])
-})
-
-test('pgDump in custom format passes -Fc', async () => {
-  await pgDump({ container: 'pg', database: 'app', user: 'u', password: 'p' }, out(), 'custom')
-  assert.deepEqual(lastExec().Cmd, ['pg_dump', '-Fc', '-U', 'u', 'app'])
 })
 
 test('pgDump throws on a non-zero exit with stderr detail', async () => {
@@ -472,7 +466,6 @@ test('runBackup records the dump byte count on a successful MySQL run', async ()
   assert.equal(job?.lastBytes, 'DUMP for mysql8'.length)
 })
 
-/** Run a PostgreSQL job in `dumpFormat` into a local target; return the archive's entries. */
 async function pgArchiveEntries(name: string, dumpFormat: 'plain' | 'custom') {
   const rootDir = `pg-${dumpFormat}`
   mkdirSync(join(base, 'targets', rootDir), { recursive: true })
@@ -524,6 +517,5 @@ test('a plain PostgreSQL job dumps SQL and archives <name>.sql', async () => {
 test('a custom PostgreSQL job dumps with -Fc and archives <name>.dump', async () => {
   const entries = await pgArchiveEntries('Cockpit', 'custom')
   assert.deepEqual(lastExec().Cmd, ['pg_dump', '-Fc', '-U', 'postgres', 'app'])
-  // Same archive name either way, so retention and the target layout are unchanged.
   assert.deepEqual(entries, ['Cockpit.dump'])
 })

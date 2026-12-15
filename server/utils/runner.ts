@@ -159,7 +159,6 @@ export async function runBackup(jobId: string, trigger: Trigger): Promise<void> 
     } else if (job.type === 'postgres' || job.type === 'mysql') {
       if (!dockerAvailable()) return fail('Docker socket not accessible')
       const isMysql = job.type === 'mysql'
-      // mysqldump has no other format; PostgreSQL dumps as the job says.
       const format = isMysql ? 'plain' : job.dumpFormat
       const dumpName = dumpFileName(job.name, format)
       const opts = {

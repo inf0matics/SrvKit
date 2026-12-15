@@ -100,10 +100,6 @@ function baseJobFields(body: Record<string, unknown> | null) {
 /** Empty PostgreSQL fields, shared by every non-postgres job. */
 const emptyPgFields = { container: '', database: '', dbUser: '', dbPassword: '' }
 
-/**
- * A PostgreSQL job's dump format, `fallback` when the field is absent. Only
- * PostgreSQL has one — every other type stores 'plain' and the field is ignored.
- */
 function parseDumpFormat(
   type: string,
   raw: unknown,
@@ -134,7 +130,6 @@ export function parseNewJob(body: Record<string, unknown> | null): JobInput {
     dateSuffix: false,
     timeSuffix: false,
     keepVersions: 0,
-    // New jobs get the compact, binary-safe format; existing ones keep plain.
     dumpFormat: parseDumpFormat(type, body?.dumpFormat, 'custom'),
     trigger: 'filewatcher',
     schedule: '',
@@ -222,13 +217,8 @@ export function parseJobInput(
     })
   }
 
-  // Absent means an older client: keep what the job already dumps as, so a save
-  // never changes a restore procedure nobody asked to change.
-  const dumpFormat = parseDumpFormat(
-    type,
-    body?.dumpFormat,
-    (excludeJobId && store().getJob(excludeJobId)?.dumpFormat) || 'plain',
-  )
+  const storedFormat = excludeJobId ? store().getJob(excludeJobId)?.dumpFormat : undefined
+  const dumpFormat = parseDumpFormat(type, body?.dumpFormat, storedFormat ?? 'plain')
 
   const includes = Array.isArray(body?.includes)
     ? (body.includes as unknown[])

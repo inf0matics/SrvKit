@@ -121,8 +121,8 @@ watch(
     form.database = j.database
     form.dbUser = j.dbUser
     form.dumpFormat = j.dumpFormat
-    // Only a job that has already been saved has runs a switch could surprise.
-    loadedDumpFormat.value = j.active ? j.dumpFormat : null
+    const savedBefore = j.active
+    loadedDumpFormat.value = savedBefore ? j.dumpFormat : null
     form.schedule = j.schedule
     hasDbPassword.value = j.hasDbPassword
     includes.value = j.includes
@@ -237,8 +237,6 @@ const archive = computed(() =>
   }),
 )
 
-// PostgreSQL: how to restore an archive of this job, in its own names. The
-// date/time part differs per archive, so it stays a placeholder.
 const restoreHint = computed(() =>
   restoreCommand(
     {
@@ -563,7 +561,6 @@ async function save() {
           </p>
         </label>
 
-        <!-- mysqldump has no equivalent, so only PostgreSQL offers a choice. -->
         <fieldset v-if="form.type === 'postgres'" class="field dump-format" data-testid="dump-format">
           <legend>Dump format</legend>
           <label class="radio">

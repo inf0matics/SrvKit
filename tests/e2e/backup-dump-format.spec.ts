@@ -1,9 +1,8 @@
 import { test, expect, type Page, type APIResponse } from '@playwright/test'
 
-// A PostgreSQL job offers Custom (pg_restore) or Plain SQL (psql), and shows the
-// matching restore command. E2E has no Docker socket, so the Add Job modal
-// cannot create the job and the container dropdown is empty: the job is created
-// and given its connection through the API, and the format is chosen in the UI.
+// E2E has no Docker socket, so the Add Job modal cannot create the job and the
+// container dropdown is empty: the job is created and given its connection
+// through the API, and the format is chosen in the UI.
 //
 // Runs before backups.spec (alphabetical) and deletes everything it creates, so
 // backups.spec still sees the empty-targets state.
@@ -65,12 +64,10 @@ test.describe.serial('backup dump format', () => {
     await expect(hint()).toHaveText(
       'tar xzf Cockpit.tar.gz && pg_restore -U <user> -d <db> --clean Cockpit.dump',
     )
-    // Nothing has run yet, so there is no "next run" to warn about.
     await expect(page.getByTestId('dump-format-note')).toHaveCount(0)
   })
 
   test('switching to Plain updates the hint, and the choice persists', async () => {
-    // The connection the UI cannot pick without Docker; no format sent, so it stays Custom.
     await ok(
       await page.request.put(`/api/backups/jobs/${jobId}`, {
         data: {
