@@ -254,7 +254,7 @@ function interruptedError(startedAt: string): string {
  * and triggers can be armed straight away; the returned promise settles once
  * the alerts are sent, which must not hold up arming. Never throws.
  */
-export function sweepInterruptedRuns(): Promise<void> {
+export function sweepInterruptedRuns(now = new Date()): Promise<void> {
   const recorded: { jobId: string; run: RunResult }[] = []
   try {
     for (const job of store().listJobs()) {
@@ -280,6 +280,6 @@ export function sweepInterruptedRuns(): Promise<void> {
     console.error('[backup] interrupted-run sweep failed:', (e as Error).message)
   }
   return (async () => {
-    for (const { jobId, run } of recorded) await handleRunResult(jobId, run)
+    for (const { jobId, run } of recorded) await handleRunResult(jobId, run, now.toISOString())
   })()
 }

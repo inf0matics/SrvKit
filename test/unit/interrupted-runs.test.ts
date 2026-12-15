@@ -195,12 +195,18 @@ test('the sweep opens an incident on a first failure — one alert', async () =>
 
 test('a job already failing does not get a second opening alert', async () => {
   const jobId = postgresJob('already-failing')
+  store().recordRun(jobId, {
+    at: '2026-12-04T03:00:00.000Z',
+    status: 'failed',
+    error: 'boom',
+    bytes: null,
+  })
   store().setJobAlertState(jobId, 'failed')
   store().setIncidentSince(jobId, '2026-12-04T03:00:00.000Z')
   store().setJobAlertSent(jobId, '2026-12-04T03:00:00.000Z')
   store().setRunStarted(jobId, '2026-12-04T04:00:00.000Z')
 
-  await sweepInterruptedRuns()
+  await sweepInterruptedRuns(new Date('2026-12-04T05:00:00.000Z'))
 
   assert.equal(store().getJob(jobId)?.runStartedAt, null)
   assert.equal(sent.length, 0, 'within the reminder interval: no message')

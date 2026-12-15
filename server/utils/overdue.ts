@@ -38,6 +38,6 @@ export async function checkOverdueJobs(now = new Date()): Promise<void> {
 }
 
 export async function startupBackupChecks(now = new Date()): Promise<void> {
-  await sweepInterruptedRuns()
+  await sweepInterruptedRuns(now)
   await checkOverdueJobs(now)
 }

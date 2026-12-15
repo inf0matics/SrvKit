@@ -385,28 +385,38 @@ function reminderDue(job: JobRecord, atMs: number): boolean {
  * Alert state machine, called after a job run is recorded. Emits on transitions
  * (OK→FAILED, FAILED→OK) and, while a job stays failed, one reminder per repeat
  * interval — a failure that goes quiet after day one is how a broken backup
- * survives for weeks. Never throws.
+ * survives for weeks. `alertAt` is when the alert goes out — later than `run.at`
+ * for a run recorded after a restart, whose start may be days old. Never throws.
  */
-export async function handleRunResult(jobId: string, run: RunResult): Promise<void> {
+export async function handleRunResult(
+  jobId: string,
+  run: RunResult,
+  alertAt = run.at,
+): Promise<void> {
   try {
     const job = store().getJob(jobId)
     if (!job) return
     const prefix = messagePrefix()
 
     if (run.status === 'failed' && job.alertState !== 'failed') {
-      openIncident(jobId, run.at, run.at)
+      openIncident(jobId, run.at, alertAt)
+      await dispatch(buildFailedMessage(prefix, job.name, run))
+    } else if (run.status === 'failed' && job.failedRuns === 1) {
+      // An overdue check opened this incident; the first run that actually
+      // fails carries the error, so it is news, not a reminder.
+      store().setJobAlertSent(jobId, alertAt)
       await dispatch(buildFailedMessage(prefix, job.name, run))
     } else if (run.status === 'failed' && job.alertState === 'failed') {
       // Still failing. Remind only once per interval, measured from the last
       // alert — a job failing every 15 minutes still sends at most one message.
       const since = job.incidentSince
-      if (!since || !reminderDue(job, Date.parse(run.at))) return
-      store().setJobAlertSent(jobId, run.at)
+      if (!since || !reminderDue(job, Date.parse(alertAt))) return
+      store().setJobAlertSent(jobId, alertAt)
       await dispatch(
         buildReminderMessage(prefix, {
           name: job.name,
           since,
-          now: run.at,
+          now: alertAt,
           runs: job.failedRuns,
           error: run.error,
           lastSuccessAt: job.lastSuccessAt,

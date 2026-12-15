@@ -142,6 +142,37 @@ test('a failing job that then goes silent gets an overdue reminder, not a new in
   assert.match(sent[1]!, /still overdue/)
 })
 
+test('the first failed run after an overdue alert is reported, even inside the reminder interval', async () => {
+  const id = cronJob('Late')
+  await checkOverdueJobs(at(15, 3, 31))
+  assert.equal(sent.length, 1)
+
+  const run = { at: iso(16, 3), status: 'failed' as const, error: 'pg_dump: refused', bytes: null }
+  store().recordRun(id, run)
+  await handleRunResult(id, run)
+  assert.equal(sent.length, 2, 'a real failure is news, not a reminder')
+  assert.match(sent[1]!, /Backup "Late" failed\.\npg_dump: refused/)
+  assert.equal(store().getJob(id)!.incidentSince, iso(15, 3), 'the incident keeps its start')
+})
+
+test('with reminders off, the first failure after an overdue alert is still reported', async () => {
+  setRepeatHours(0)
+  const id = cronJob()
+  await checkOverdueJobs(at(15, 3, 31))
+  const run = { at: iso(16, 3), status: 'failed' as const, error: 'boom', bytes: null }
+  store().recordRun(id, run)
+  await handleRunResult(id, run)
+  assert.equal(sent.length, 2)
+})
+
+test('after a long outage, the interrupted-run alert is not followed by an instant reminder', async () => {
+  const id = cronJob('Outage')
+  store().setRunStarted(id, iso(15, 3))
+  await startupBackupChecks(at(16, 4))
+  assert.equal(sent.length, 1, 'the reminder clock starts when the alert is sent')
+  assert.match(sent[0]!, /Backup "Outage" failed\.\nInterrupted/)
+})
+
 test('with reminders off, an open overdue incident stays quiet', async () => {
   setRepeatHours(0)
   cronJob()
