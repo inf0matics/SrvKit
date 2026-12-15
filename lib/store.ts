@@ -201,7 +201,6 @@ export interface Store {
   setJobAlertSent(id: string, at: string | null): void
   listIncidents(): Incident[]
   deleteJob(id: string): boolean
-  /** Mark a run as in progress (an ISO start), or clear the marker with null. */
   setRunStarted(id: string, at: string | null): void
   /** Record a finished run; also clears the in-progress marker. */
   recordRun(id: string, run: RunResult): void

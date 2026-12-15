@@ -200,8 +200,7 @@ export async function runBackup(jobId: string): Promise<void> {
   }
 }
 
-/** The failure text for a run SrvKit did not live to finish. */
-export function interruptedError(startedAt: string): string {
+function interruptedError(startedAt: string): string {
   const hhmm = new Date(startedAt).toISOString().slice(11, 16)
   return (
     `Interrupted — SrvKit stopped during the run (started ${hhmm} UTC). ` +
@@ -233,7 +232,6 @@ export async function sweepInterruptedRuns(): Promise<void> {
         error: interruptedError(job.runStartedAt),
         bytes: null,
       }
-      // recordRun clears the marker in the same statement.
       store().recordRun(job.id, run)
       await handleRunResult(job.id, run)
     } catch (e) {

@@ -26,10 +26,8 @@ const { saveAlertSettings, saveTalkSettings } = await import('../../server/utils
 
 let server: Server
 let targetId = ''
-/** What the mock Docker exec does once it has been reached. */
 let execMode: 'dump' | 'missing' = 'dump'
-/** The job's marker, as seen from inside the (blocking) Docker exec. */
-let seenDuringDump: string | null | undefined
+let markerSeenDuringDump: string | null | undefined
 let watchedJob = ''
 let sent: string[] = []
 const realFetch = globalThis.fetch
@@ -41,7 +39,7 @@ before(async () => {
     if (req.method === 'POST' && /^\/containers\/[^/]+\/exec$/.test(url)) {
       req.on('end', () => {
         // The dump is blocked here until we answer: observe the marker now.
-        seenDuringDump = store().getJob(watchedJob)?.runStartedAt
+        markerSeenDuringDump = store().getJob(watchedJob)?.runStartedAt
         if (execMode === 'missing') {
           res.writeHead(404, { 'content-type': 'application/json' })
           res.end(JSON.stringify({ message: 'No such container: pg' }))
@@ -87,7 +85,7 @@ beforeEach(() => {
   saveAlertSettings({ token: 'TKN', chatId: '123', enabled: true, recovery: true })
   saveTalkSettings({ enabled: false })
   execMode = 'dump'
-  seenDuringDump = undefined
+  markerSeenDuringDump = undefined
 })
 
 after(async () => {
@@ -118,13 +116,11 @@ function postgresJob(name: string, target = targetId): string {
   }).id
 }
 
-// --- Persisting the start ---
-
 test('a run is marked in progress before the dump starts, and cleared on success', async () => {
   watchedJob = postgresJob('marker-ok')
   await runBackup(watchedJob)
-  assert.ok(seenDuringDump, 'the marker is set while the dump is running')
-  assert.ok(!Number.isNaN(Date.parse(seenDuringDump!)), 'it is an ISO timestamp')
+  assert.ok(markerSeenDuringDump, 'the marker is set while the dump is running')
+  assert.ok(!Number.isNaN(Date.parse(markerSeenDuringDump!)), 'it is an ISO timestamp')
   const job = store().getJob(watchedJob)!
   assert.equal(job.lastStatus, 'success')
   assert.equal(job.runStartedAt, null)
@@ -134,7 +130,7 @@ test('the marker is cleared when the run fails', async () => {
   execMode = 'missing'
   watchedJob = postgresJob('marker-fail')
   await runBackup(watchedJob)
-  assert.ok(seenDuringDump, 'the marker is set while the dump is running')
+  assert.ok(markerSeenDuringDump, 'the marker is set while the dump is running')
   const job = store().getJob(watchedJob)!
   assert.equal(job.lastStatus, 'failed')
   assert.equal(job.runStartedAt, null)
@@ -154,8 +150,6 @@ test('a run whose target has vanished leaves no marker behind', async () => {
   await runBackup(jobId)
   assert.equal(store().getJob(jobId)?.runStartedAt, null)
 })
-
-// --- The startup sweep ---
 
 test('a stale marker is recorded as an interrupted failure', async () => {
   const jobId = postgresJob('stale')
