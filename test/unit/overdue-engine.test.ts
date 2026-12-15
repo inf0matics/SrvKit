@@ -206,6 +206,36 @@ test('the jobs API fields: overdue + overdueSince, computed', () => {
   assert.deepEqual(overdueFields(job, at(14, 10)), { overdue: false, overdueSince: null })
 })
 
+test('a run that straddles the fire time raises no overdue alert', async () => {
+  const id = cronJob()
+  const run = { at: iso(15, 2, 50), status: 'success' as const, error: null, bytes: 1 }
+  store().recordRun(id, run, iso(15, 3, 40))
+  assert.equal(store().getJob(id)!.lastFinishedAt, iso(15, 3, 40))
+  await checkOverdueJobs(at(15, 3, 45))
+  assert.deepEqual(sent, [])
+})
+
+test('without a finish time, recordRun counts the run as finished when it started', () => {
+  const id = cronJob()
+  store().recordRun(id, { at: iso(15, 2, 50), status: 'failed', error: 'x', bytes: null })
+  assert.equal(store().getJob(id)!.lastFinishedAt, iso(15, 2, 50))
+})
+
+test('migration fills last_finished_at from last_run_at on an existing DB', () => {
+  const path = join(base, 'old-finished.sqlite')
+  openStore(path).close()
+  const old = new DatabaseSync(path)
+  old.exec('ALTER TABLE jobs DROP COLUMN last_finished_at')
+  old.exec(
+    `INSERT INTO jobs (id, target_id, name, type, created_at, last_run_at)
+     VALUES ('j1', 't', 'old', 'postgres', '2026-01-02T03:04:05.000Z', '2026-01-03T03:00:00.000Z')`,
+  )
+  old.close()
+  const s = openStore(path)
+  assert.equal(s.getJob('j1')!.lastFinishedAt, '2026-01-03T03:00:00.000Z')
+  s.close()
+})
+
 test('migration fills schedule_since from created_at on an existing DB', () => {
   const path = join(base, 'old.sqlite')
   openStore(path).close()

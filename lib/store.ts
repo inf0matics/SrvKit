@@ -86,6 +86,8 @@ export interface JobRecord extends JobInput {
   active: boolean
   /** Last run result (null until the job has run). */
   lastRunAt: string | null
+  /** When the last run was recorded; a run started before a fire time can end after it. */
+  lastFinishedAt: string | null
   lastStatus: 'success' | 'failed' | null
   lastError: string | null
   /**
@@ -205,7 +207,7 @@ export interface Store {
   setRunStarted(id: string, at: string | null): void
   setScheduleSince(id: string, at: string): void
   /** Record a finished run; also clears the in-progress marker. */
-  recordRun(id: string, run: RunResult): void
+  recordRun(id: string, run: RunResult, finishedAt?: string): void
   listPeers(): PeerRecord[]
   createPeer(name: string, token: string, ip: string): PeerRecord
   /** Stamp a received ping. `intervalSec` 0 leaves a known interval in place. */
@@ -250,6 +252,7 @@ interface JobRow {
   enabled: number
   createdAt: string
   lastRunAt: string | null
+  lastFinishedAt: string | null
   lastStatus: 'success' | 'failed' | null
   lastError: string | null
   lastBytes: number | null
@@ -335,6 +338,7 @@ export function openStore(path: string): Store {
        enabled INTEGER NOT NULL DEFAULT 1,
        created_at TEXT NOT NULL,
        last_run_at TEXT,
+       last_finished_at TEXT,
        last_status TEXT,
        last_error TEXT,
        last_bytes INTEGER,
@@ -397,6 +401,10 @@ export function openStore(path: string): Store {
   if (!jobColNames.includes('schedule_since')) {
     db.exec('ALTER TABLE jobs ADD COLUMN schedule_since TEXT')
     db.exec('UPDATE jobs SET schedule_since = created_at')
+  }
+  if (!jobColNames.includes('last_finished_at')) {
+    db.exec('ALTER TABLE jobs ADD COLUMN last_finished_at TEXT')
+    db.exec('UPDATE jobs SET last_finished_at = last_run_at')
   }
   for (const col of ['container', 'database', 'db_user', 'db_password', 'schedule']) {
     if (!jobColNames.includes(col)) {
@@ -489,7 +497,7 @@ export function openStore(path: string): Store {
                    db_user AS dbUser, db_password AS dbPassword, schedule,
                    active, alert_state AS alertState,
                    incident_since AS incidentSince, enabled, created_at AS createdAt,
-                   last_run_at AS lastRunAt,
+                   last_run_at AS lastRunAt, last_finished_at AS lastFinishedAt,
                    last_status AS lastStatus, last_error AS lastError,
                    last_bytes AS lastBytes, failed_runs AS failedRuns,
                    last_cleanup_error AS lastCleanupError,
@@ -529,7 +537,7 @@ export function openStore(path: string): Store {
   )
   const deleteJobStmt = db.prepare('DELETE FROM jobs WHERE id = ?')
   const recordRunStmt = db.prepare(
-    `UPDATE jobs SET last_run_at = ?, last_status = ?, last_error = ?,
+    `UPDATE jobs SET last_run_at = ?, last_finished_at = ?, last_status = ?, last_error = ?,
        last_bytes = ?,
        failed_runs = CASE WHEN ? = 'failed' THEN failed_runs + 1 ELSE 0 END,
        last_success_at = CASE WHEN ? = 'success' THEN ? ELSE last_success_at END,
@@ -676,6 +684,7 @@ export function openStore(path: string): Store {
         incidentSince: null,
         enabled: true,
         lastRunAt: null,
+        lastFinishedAt: null,
         lastStatus: null,
         lastError: null,
         lastBytes: null,
@@ -748,9 +757,10 @@ export function openStore(path: string): Store {
       setScheduleSinceStmt.run(at, id)
     },
 
-    recordRun(id: string, run: RunResult) {
+    recordRun(id: string, run: RunResult, finishedAt = run.at) {
       recordRunStmt.run(
         run.at,
+        finishedAt,
         run.status,
         run.error,
         run.bytes ?? null,

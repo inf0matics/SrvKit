@@ -99,7 +99,7 @@ export async function runBackup(jobId: string): Promise<void> {
   const work = mkdtempSync(join(tmpdir(), 'srvkit-run-'))
   // Record the result, then run the alert state machine (never throws).
   const finish = async (result: RunResult) => {
-    store().recordRun(jobId, result)
+    store().recordRun(jobId, result, new Date().toISOString())
     await handleRunResult(jobId, result)
   }
   const fail = (error: string, bytes?: number) =>

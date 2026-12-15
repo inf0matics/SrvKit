@@ -13,19 +13,26 @@ const daily = {
   active: true,
   enabled: true,
   schedule: '0 3 * * *',
-  lastRunAt: null as string | null,
+  lastFinishedAt: null as string | null,
   scheduleSince: iso(1, 0),
   runStartedAt: null as string | null,
 }
 
 test('a run recorded after today’s fire time → not overdue', () => {
-  assert.equal(overdueSince({ ...daily, lastRunAt: iso(15, 3, 5) }, at(15, 10)), null)
+  assert.equal(overdueSince({ ...daily, lastFinishedAt: iso(15, 3, 5) }, at(15, 10)), null)
 })
 
 test('a missed fire time is overdue only once the grace period is over', () => {
-  const job = { ...daily, lastRunAt: iso(14, 3, 5) }
+  const job = { ...daily, lastFinishedAt: iso(14, 3, 5) }
   assert.equal(overdueSince(job, at(15, 3, 20)), null, 'inside the 30 min grace')
   assert.equal(overdueSince(job, at(15, 3, 31)), iso(15, 3))
+})
+
+test('a run that starts before the fire time and finishes after it covers it', () => {
+  // Started 02:50, finished 03:40: last_run_at (the start) predates 03:00.
+  const job = { ...daily, lastFinishedAt: iso(15, 3, 40) }
+  assert.equal(overdueSince(job, at(15, 3, 45)), null)
+  assert.equal(overdueSince(job, at(16, 2, 59)), null, 'covered until the next fire time')
 })
 
 test('a new job is measured from schedule_since, not from fire times before it', () => {
@@ -35,11 +42,11 @@ test('a new job is measured from schedule_since, not from fire times before it',
 })
 
 test('a failed run after the fire time is not overdue — the failure path owns it', () => {
-  assert.equal(overdueSince({ ...daily, lastRunAt: iso(15, 3, 1) }, at(15, 10)), null)
+  assert.equal(overdueSince({ ...daily, lastFinishedAt: iso(15, 3, 1) }, at(15, 10)), null)
 })
 
 test('a run in progress is not overdue until it outlasts one interval', () => {
-  const job = { ...daily, lastRunAt: iso(14, 3, 5), runStartedAt: iso(15, 3) }
+  const job = { ...daily, lastFinishedAt: iso(14, 3, 5), runStartedAt: iso(15, 3) }
   assert.equal(overdueSince(job, at(15, 5)), null)
   assert.equal(overdueSince(job, at(16, 3, 1)), iso(15, 3), 'hung for more than a day')
 })
