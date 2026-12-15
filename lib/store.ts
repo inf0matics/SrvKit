@@ -212,7 +212,6 @@ export interface Store {
   deleteJob(id: string): boolean
   setRunStarted(id: string, at: string | null): void
   setScheduleSince(id: string, at: string): void
-  /** Record a finished run; also clears the in-progress marker. */
   recordRun(id: string, run: RunResult, finishedAt?: string): void
   listPeers(): PeerRecord[]
   createPeer(name: string, token: string, ip: string): PeerRecord

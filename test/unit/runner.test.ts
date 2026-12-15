@@ -97,7 +97,7 @@ test('records failure when the upload fails', async () => {
   assert.match(job!.lastError!, /Upload failed/)
 })
 
-test('a failure naming a URL with credentials stores and alerts it without them', async () => {
+test('a failure naming a URL with credentials stores it without them', async () => {
   globalThis.fetch = (async () => {
     throw new TypeError(
       'Request cannot be constructed from a URL that includes credentials: ' +

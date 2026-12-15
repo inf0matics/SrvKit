@@ -120,7 +120,6 @@ export async function runBackup(jobId: string, trigger: Trigger): Promise<void> 
     else console.log(line)
     await handleRunResult(jobId, result)
   }
-  // Stored, shown and alerted as well as logged, so no credentials in it.
   const fail = (raw: string, bytes?: number) => {
     const error = withoutUserinfo(raw)
     return finish(

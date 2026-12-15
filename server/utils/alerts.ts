@@ -369,7 +369,12 @@ export async function dispatch(
   return telegramMessageId === null ? {} : { telegramMessageId }
 }
 
-/** Whether an open incident's next reminder is due at `atMs`; never with reminders off. */
+function openIncident(jobId: string, since: string, sentAt: string): void {
+  store().setJobAlertState(jobId, 'failed')
+  store().setIncidentSince(jobId, since)
+  store().setJobAlertSent(jobId, sentAt)
+}
+
 function reminderDue(job: JobRecord, atMs: number): boolean {
   const hours = getRepeatHours()
   const last = job.lastAlertAt ?? job.incidentSince
@@ -389,10 +394,7 @@ export async function handleRunResult(jobId: string, run: RunResult): Promise<vo
     const prefix = messagePrefix()
 
     if (run.status === 'failed' && job.alertState !== 'failed') {
-      // Open an incident: record the first failure of this streak.
-      store().setJobAlertState(jobId, 'failed')
-      store().setIncidentSince(jobId, run.at)
-      store().setJobAlertSent(jobId, run.at)
+      openIncident(jobId, run.at, run.at)
       await dispatch(buildFailedMessage(prefix, job.name, run))
     } else if (run.status === 'failed' && job.alertState === 'failed') {
       // Still failing. Remind only once per interval, measured from the last
@@ -428,9 +430,7 @@ export async function handleOverdue(jobId: string, expected: string, now: Date):
     if (!job) return
     const at = now.toISOString()
     if (job.alertState !== 'failed') {
-      store().setJobAlertState(jobId, 'failed')
-      store().setIncidentSince(jobId, expected)
-      store().setJobAlertSent(jobId, at)
+      openIncident(jobId, expected, at)
       await dispatch(buildOverdueMessage(messagePrefix(), job, expected))
       return
     }

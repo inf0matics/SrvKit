@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import chokidar, { type FSWatcher } from 'chokidar'
 import type { JobRecord } from '../../lib/store.ts'
+import { usesCron } from '../../lib/cron.ts'
 import { store } from './srvkit.ts'
 import { sourcesDir } from './backups.ts'
 import { runBackup, isRunning } from './runner.ts'
@@ -46,13 +47,7 @@ export function jobState(job: JobRecord): {
 export function registerJob(job: JobRecord) {
   unregisterJob(job.id)
   if (!job.active || !job.enabled) return
-  // Container DB dumps + cron-triggered SQLite jobs fire on a schedule.
-  if (
-    job.type === 'postgres' ||
-    job.type === 'mysql' ||
-    (job.type === 'sqlite' && job.trigger === 'cron')
-  )
-    return
+  if (usesCron(job)) return
 
   // Files: watch each selected path. SQLite: watch the source .db file.
   const sourceAbs = join(sourcesDir(), job.sourcePath)

@@ -145,10 +145,8 @@ export class DockerDemux extends Transform {
   private streamType = 0
   private errChunks: Buffer[] = []
   private errLen = 0
-  /** Stdout bytes passed through so far. */
   stdoutBytes = 0
 
-  /** The tail of what the command wrote to stderr. */
   get stderr(): Buffer {
     return Buffer.concat(this.errChunks)
   }

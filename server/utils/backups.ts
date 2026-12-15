@@ -90,8 +90,6 @@ function baseJobFields(body: Record<string, unknown> | null) {
   if (!name || !targetId) {
     throw createError({ statusCode: 400, statusMessage: 'name and targetId are required' })
   }
-  // The name becomes the archive filename on the target: a slash or `..` would
-  // place it outside the job's folder, anywhere in a linked WebDAV account.
   if (/[\\/]/.test(name) || name === '.' || name === '..') {
     throw refuseJobField({
       field: 'name',
