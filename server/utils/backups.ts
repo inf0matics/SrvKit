@@ -490,7 +490,6 @@ export async function uploadToWebdav(
   const { size } = await stat(srcFile)
   const url = filesRoot + '/' + segments.map(encodeURIComponent).join('/')
 
-  // No total deadline (spec 04.01): a big upload that keeps moving is healthy.
   // The body is pulled from the file only as fast as the socket drains, so a
   // gap between reads means the upload has stopped moving.
   const controller = new AbortController()
@@ -501,7 +500,7 @@ export async function uploadToWebdav(
   }
   let sent = 0
   const stalled = () =>
-    `Upload stalled — no progress for ${formatInterval(timeouts.stallMs / 1000)} ` +
+    `Upload stalled — no progress for ${timeouts.stallMs / 1000} s ` +
     `after ${formatBytes(sent)} of ${formatBytes(size)}`
   const unanswered = () =>
     `Upload sent, but the server did not answer within ${formatInterval(timeouts.responseMs / 1000)}`

@@ -7,20 +7,15 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { uploadToWebdav } from '../../server/utils/backups.ts'
 
-// Spec 04.01: a PUT is limited by progress, not by a total deadline. These
-// run against a real server so the timers see real socket backpressure.
-
 const base = mkdtempSync(join(tmpdir(), 'srvkit-upload-'))
 after(() => rmSync(base, { recursive: true, force: true }))
 
-/** An archive of `bytes` zero bytes on disk. */
 function archive(bytes: number): string {
   const file = join(base, `a-${Math.random().toString(36).slice(2)}.tar.gz`)
   writeFileSync(file, Buffer.alloc(bytes))
   return file
 }
 
-/** Run `fn` against a server that answers MKCOL itself and hands PUTs to `onPut`. */
 async function withServer(
   onPut: (req: IncomingMessage, res: ServerResponse) => void,
   fn: (host: string) => Promise<void>,
@@ -49,7 +44,6 @@ test('a slow but steady upload outlasting the stall timeout succeeds', async () 
   const started = Date.now()
   await withServer(
     (req, res) => {
-      // Drain in short bursts with pauses well under the stall timeout.
       const tick = setInterval(() => {
         req.resume()
         setTimeout(() => req.pause(), 5)
@@ -71,7 +65,6 @@ test('a server that stops reading mid-body aborts as stalled, naming the progres
   const file = archive(64 * 1024 * 1024)
   await withServer(
     (req) => {
-      // Read the first chunk, then never again.
       req.once('data', () => req.pause())
     },
     async (host) => {
@@ -89,7 +82,7 @@ test('a server that takes the whole body and never answers aborts as unanswered'
   const file = archive(1024 * 1024)
   await withServer(
     (req) => {
-      req.resume() // read everything, reply never
+      req.resume()
     },
     async (host) => {
       await assert.rejects(
@@ -109,7 +102,6 @@ test('an answer after the body clears the timers', async () => {
     },
     async (host) => {
       await upload(host, file, 50, 50)
-      // A leftover timer would abort nothing now, but must not keep firing.
       await new Promise((r) => setTimeout(r, 120))
     },
   )
