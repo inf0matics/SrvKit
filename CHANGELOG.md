@@ -1,6 +1,50 @@
 # Changelog
 
 
+## v1.9.0
+
+[compare changes](https://github.com/inf0matics/SrvKit/compare/v1.8.0...v1.9.0)
+
+### 🚀 Enhancements
+
+- **backups:** Record runs cut off by a restart as interrupted failures ([33aedff](https://github.com/inf0matics/SrvKit/commit/33aedff))
+- **backups:** Alert when a scheduled backup is overdue ([951afa5](https://github.com/inf0matics/SrvKit/commit/951afa5))
+- **backups:** Log every backup run to the container log ([d1f2112](https://github.com/inf0matics/SrvKit/commit/d1f2112))
+- **backups:** Let PostgreSQL jobs dump in pg_dump custom format ([b5850df](https://github.com/inf0matics/SrvKit/commit/b5850df))
+
+### 🩹 Fixes
+
+- **backups:** Stream database dumps and uploads instead of buffering them ([21fb372](https://github.com/inf0matics/SrvKit/commit/21fb372))
+- **deps:** Upgrade tar to v8 ([d208c1a](https://github.com/inf0matics/SrvKit/commit/d208c1a))
+- **backups:** Arm triggers without waiting on interrupted-run alerts ([897fb7b](https://github.com/inf0matics/SrvKit/commit/897fb7b))
+- **backups:** Re-read each job before raising an overdue alert ([ed4d972](https://github.com/inf0matics/SrvKit/commit/ed4d972))
+- **backups:** Count overdue from when the last run finished ([5024741](https://github.com/inf0matics/SrvKit/commit/5024741))
+- **backups:** Keep credentials and alert delays out of the run log ([c9e98bc](https://github.com/inf0matics/SrvKit/commit/c9e98bc))
+- **backups:** Limit WebDAV uploads by progress, not a 30 s deadline ([a5a9559](https://github.com/inf0matics/SrvKit/commit/a5a9559))
+- **backups:** Release a WebDAV upload as soon as the server answers ([15f8100](https://github.com/inf0matics/SrvKit/commit/15f8100))
+- **security:** Close audit findings before the release ([c8bf266](https://github.com/inf0matics/SrvKit/commit/c8bf266))
+- **alerts:** Report the first failure after an overdue alert, and time reminders from when an alert is sent ([615424a](https://github.com/inf0matics/SrvKit/commit/615424a))
+
+### 💅 Refactors
+
+- **backups:** Trim interrupted-run helpers and comments ([144cb45](https://github.com/inf0matics/SrvKit/commit/144cb45))
+- **backups:** Simplify overdue alert code ([ad23988](https://github.com/inf0matics/SrvKit/commit/ad23988))
+- **backups:** Share the byte formatter between client and server ([f349f8a](https://github.com/inf0matics/SrvKit/commit/f349f8a))
+- **backups:** Reuse the UTC timestamp formatter in the run log ([51fcc47](https://github.com/inf0matics/SrvKit/commit/51fcc47))
+- **backups:** Trim the dump-format change after simplify review ([bffe23a](https://github.com/inf0matics/SrvKit/commit/bffe23a))
+- **backups:** Name the stall timeout in seconds and trim upload comments ([52f023b](https://github.com/inf0matics/SrvKit/commit/52f023b))
+- **backups:** Share the job view, incident opening and cron check ([6f37f19](https://github.com/inf0matics/SrvKit/commit/6f37f19))
+
+### 🤖 CI
+
+- Push the container image to GHCR instead of Docker Hub ([373a7cd](https://github.com/inf0matics/SrvKit/commit/373a7cd))
+- Run the e2e gate once per release, not again on the tag ([2a7812f](https://github.com/inf0matics/SrvKit/commit/2a7812f))
+- Pin Actions to commit SHAs and let Dependabot raise them ([7039e3b](https://github.com/inf0matics/SrvKit/commit/7039e3b))
+
+### ❤️ Contributors
+
+- Inf0matics <fil@thespielplatz.com>
+
 ## v1.8.0
 
 [compare changes](https://github.com/inf0matics/SrvKit/compare/v1.7.1...v1.8.0)
