@@ -111,6 +111,13 @@ export interface JobRecord extends JobInput {
    */
   runStartedAt: string | null
   /**
+   * When the job's cron expectation last started or changed (activation, a new
+   * schedule, re-enabling): the overdue check never counts fire times before
+   * it. Deliberately untouched by a restart — downtime at fire time is exactly
+   * what must be reported.
+   */
+  scheduleSince: string | null
+  /**
    * Why the last retention pass could not clean up, or null when it was fine.
    * A cleanup failure deliberately leaves the run green, so without this the
    * only trace is a container log line nobody reads while the target fills up.
@@ -202,6 +209,7 @@ export interface Store {
   listIncidents(): Incident[]
   deleteJob(id: string): boolean
   setRunStarted(id: string, at: string | null): void
+  setScheduleSince(id: string, at: string): void
   /** Record a finished run; also clears the in-progress marker. */
   recordRun(id: string, run: RunResult): void
   listPeers(): PeerRecord[]
@@ -256,6 +264,7 @@ interface JobRow {
   lastAlertAt: string | null
   lastCleanupError: string | null
   runStartedAt: string | null
+  scheduleSince: string | null
 }
 
 function rowToJob(row: JobRow): JobRecord {
@@ -339,7 +348,8 @@ export function openStore(path: string): Store {
        failed_runs INTEGER NOT NULL DEFAULT 0,
        last_success_at TEXT,
        last_alert_at TEXT,
-       run_started_at TEXT
+       run_started_at TEXT,
+       schedule_since TEXT
      )`,
   )
   // Migrate job tables created before later columns existed.
@@ -389,6 +399,11 @@ export function openStore(path: string): Store {
     if (!jobColNames.includes(col)) {
       db.exec(`ALTER TABLE jobs ADD COLUMN ${col} TEXT`)
     }
+  }
+  // Existing jobs count their schedule from creation.
+  if (!jobColNames.includes('schedule_since')) {
+    db.exec('ALTER TABLE jobs ADD COLUMN schedule_since TEXT')
+    db.exec('UPDATE jobs SET schedule_since = created_at')
   }
   for (const col of ['container', 'database', 'db_user', 'db_password', 'schedule']) {
     if (!jobColNames.includes(col)) {
@@ -486,15 +501,15 @@ export function openStore(path: string): Store {
                    last_bytes AS lastBytes, failed_runs AS failedRuns,
                    last_cleanup_error AS lastCleanupError,
                    last_success_at AS lastSuccessAt, last_alert_at AS lastAlertAt,
-                   run_started_at AS runStartedAt`
+                   run_started_at AS runStartedAt, schedule_since AS scheduleSince`
   const listJobsStmt = db.prepare(`SELECT ${jobCols} FROM jobs ORDER BY created_at`)
   const getJobStmt = db.prepare(`SELECT ${jobCols} FROM jobs WHERE id = ?`)
   const insertJobStmt = db.prepare(
     `INSERT INTO jobs
        (id, target_id, name, type, source_path, includes, output, subdirectory,
         date_suffix, time_suffix, keep_versions, "trigger", container, database,
-        db_user, db_password, schedule, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        db_user, db_password, schedule, created_at, schedule_since)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
   const updateJobStmt = db.prepare(
     `UPDATE jobs SET target_id = ?, name = ?, type = ?, source_path = ?,
@@ -529,6 +544,7 @@ export function openStore(path: string): Store {
      WHERE id = ?`,
   )
   const setRunStartedStmt = db.prepare('UPDATE jobs SET run_started_at = ? WHERE id = ?')
+  const setScheduleSinceStmt = db.prepare('UPDATE jobs SET schedule_since = ? WHERE id = ?')
   const setAlertSentStmt = db.prepare('UPDATE jobs SET last_alert_at = ? WHERE id = ?')
 
   // --- Peers ---
@@ -656,6 +672,7 @@ export function openStore(path: string): Store {
         input.dbPassword,
         input.schedule,
         createdAt,
+        createdAt,
       )
       return {
         ...input,
@@ -674,6 +691,7 @@ export function openStore(path: string): Store {
         lastAlertAt: null,
         lastCleanupError: null,
         runStartedAt: null,
+        scheduleSince: createdAt,
       }
     },
 
@@ -731,6 +749,10 @@ export function openStore(path: string): Store {
 
     setRunStarted(id: string, at: string | null) {
       setRunStartedStmt.run(at, id)
+    },
+
+    setScheduleSince(id: string, at: string) {
+      setScheduleSinceStmt.run(at, id)
     },
 
     recordRun(id: string, run: RunResult) {

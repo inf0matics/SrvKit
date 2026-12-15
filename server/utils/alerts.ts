@@ -1,7 +1,7 @@
 import { randomUUID, randomBytes, createHmac } from 'node:crypto'
 import { store } from './srvkit.ts'
 import { encryptPassword, decryptPassword } from './backups.ts'
-import type { RunResult } from '../../lib/store.ts'
+import type { JobRecord, RunResult } from '../../lib/store.ts'
 
 // --- Config (stored in the `config` kv table; tokens encrypted at rest) ---
 const K_TOKEN = 'alerts_tg_token'
@@ -299,6 +299,29 @@ export function buildReminderMessage(prefix: string, ctx: ReminderContext): stri
   )
 }
 
+/** `2026-12-15 03:00 UTC` — overdue messages name exact times, in UTC. */
+const utcMinute = (iso: string) => new Date(iso).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+
+/**
+ * A scheduled run that never happened: when it was due, the schedule, and the
+ * last run that did land. `reminder` is the wording while it stays silent.
+ */
+export function buildOverdueMessage(
+  prefix: string,
+  job: Pick<JobRecord, 'name' | 'schedule' | 'lastRunAt' | 'lastStatus'>,
+  expected: string,
+  reminder = false,
+): string {
+  const lastRun = job.lastRunAt
+    ? `${utcMinute(job.lastRunAt)} (${job.lastStatus ?? 'unknown'})`
+    : 'never'
+  return (
+    `⏰ ${prefix}: Backup "${job.name}" ${reminder ? 'still overdue' : 'is overdue'} — ` +
+    `expected ${utcMinute(expected)}, no run recorded.\n` +
+    `Schedule: ${job.schedule}. Last run: ${lastRun}.`
+  )
+}
+
 /**
  * Per-channel handles on a sent message, so a follow-up (a recovery closing the
  * alert that opened an incident) can be threaded under it. Telegram returns a
@@ -396,5 +419,35 @@ export async function handleRunResult(jobId: string, run: RunResult): Promise<vo
     }
   } catch (e) {
     console.error('[alerts] handleRunResult error:', (e as Error).message)
+  }
+}
+
+/**
+ * Overdue counterpart of handleRunResult, for a job whose expected run has not
+ * been recorded (`expected` = the missed fire time). Shares the job's incident:
+ * opens it when the job is OK, otherwise reminds once per repeat interval,
+ * measured from the last alert of any kind. The next recorded run takes over
+ * through handleRunResult. Idempotent between reminders. Never throws.
+ */
+export async function handleOverdue(jobId: string, expected: string, now: Date): Promise<void> {
+  try {
+    const job = store().getJob(jobId)
+    if (!job) return
+    const at = now.toISOString()
+    if (job.alertState !== 'failed') {
+      store().setJobAlertState(jobId, 'failed')
+      store().setIncidentSince(jobId, expected)
+      store().setJobAlertSent(jobId, at)
+      await dispatch(buildOverdueMessage(messagePrefix(), job, expected))
+      return
+    }
+    const hours = getRepeatHours()
+    const last = job.lastAlertAt ?? job.incidentSince
+    if (!hours || !last) return
+    if (now.getTime() - Date.parse(last) < hours * 3600_000) return
+    store().setJobAlertSent(jobId, at)
+    await dispatch(buildOverdueMessage(messagePrefix(), job, expected, true))
+  } catch (e) {
+    console.error('[alerts] handleOverdue error:', (e as Error).message)
   }
 }

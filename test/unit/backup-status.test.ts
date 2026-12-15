@@ -19,3 +19,10 @@ test('any job last run failed → error', () => {
     'error',
   )
 })
+
+test('an overdue job counts as error even when its last run was fine', () => {
+  assert.equal(
+    aggregateBackupStatus([{ lastStatus: 'success', overdue: true }, { lastStatus: null }]),
+    'error',
+  )
+})

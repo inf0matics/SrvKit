@@ -6,6 +6,7 @@ import {
   type RetentionMode,
 } from '~~/lib/retention'
 import { targetArchivePath } from '~/utils/targetPath'
+import { formatLastRun } from '~/utils/cron'
 
 import { matchesDbImage, dbTypeLabel } from '~/utils/containers'
 
@@ -30,6 +31,9 @@ interface Job {
   hasDbPassword: boolean
   schedule: string
   nextRun: string | null
+  /** A scheduled run was due and nothing was recorded (computed server-side). */
+  overdue: boolean
+  overdueSince: string | null
 }
 
 interface DockerContainer {
@@ -58,6 +62,12 @@ const { data: job } = await useFetch<Job | null>(`/api/backups/jobs/${jobId}`, {
 })
 
 usePageTitle(() => job.value?.name ?? 'Edit job')
+
+// The missed fire time renders in the server timezone, like the jobs list.
+const { timezone } = useServerInfo()
+const overdueAt = computed(() =>
+  job.value?.overdueSince ? formatLastRun(new Date(job.value.overdueSince), timezone.value) : '',
+)
 
 const form = reactive({
   name: '',
@@ -346,6 +356,10 @@ async function save() {
 
     <template v-if="job">
       <h1>Edit job</h1>
+
+      <p v-if="job.overdue" class="overdue-box" data-testid="job-overdue">
+        Overdue · expected {{ overdueAt }}, no run recorded
+      </p>
 
       <label class="field" :class="{ invalid: fieldInvalid('name') }">
         <span>Name</span>
@@ -692,6 +706,15 @@ async function save() {
   margin-top: 6px;
   margin-bottom: 0;
   font-weight: 400;
+}
+
+.overdue-box {
+  margin: 0 0 1rem;
+  padding: 10px 12px;
+  border: 1px solid var(--tsp-danger);
+  border-radius: var(--tsp-radius-sm);
+  color: var(--tsp-danger);
+  font-size: 0.85rem;
 }
 
 .warn-box {

@@ -1,20 +1,14 @@
 import { Cron } from 'croner'
 import type { JobRecord } from '../../lib/store.ts'
+import { usesCron } from '../../lib/cron.ts'
 import { store } from './srvkit.ts'
 import { runBackup } from './runner.ts'
+
+export { usesCron }
 
 // Cron scheduling: PostgreSQL jobs (always) and SQLite jobs whose trigger is set
 // to cron. Files jobs and filewatcher-SQLite jobs use the watcher instead.
 const crons = new Map<string, Cron>()
-
-/** Whether a job is cron-triggered rather than filewatcher-triggered. */
-export function usesCron(job: JobRecord): boolean {
-  return (
-    job.type === 'postgres' ||
-    job.type === 'mysql' ||
-    (job.type === 'sqlite' && job.trigger === 'cron')
-  )
-}
 
 /** (Re-)register the cron schedule for an active, cron-triggered job. */
 export function registerCron(job: JobRecord) {

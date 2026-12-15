@@ -31,6 +31,10 @@ interface Job {
   remainingMs: number
   /** ISO next scheduled run for cron jobs; null for filewatcher/unscheduled. */
   nextRun: string | null
+  /** A scheduled run was due and nothing was recorded (computed server-side). */
+  overdue: boolean
+  /** The missed fire time while overdue, else null. */
+  overdueSince: string | null
 }
 
 const props = defineProps<{ target: TargetSummary }>()
@@ -181,6 +185,14 @@ const destPath = (job: Job) => targetArchivePath(props.target, job)
         </div>
         <span class="job-status" data-testid="job-status">
           <span v-if="!job.active" class="tsp-muted">Not configured</span>
+          <!-- Silence outranks the stale last-run line, and a hung run's spinner. -->
+          <span
+            v-else-if="job.overdue && !localRunning[job.id]"
+            class="st-fail"
+            data-testid="job-overdue"
+          >
+            Overdue · expected {{ fmt(job.overdueSince) }}, no run recorded
+          </span>
           <template v-else-if="runActive(job)">
             <span class="spinner" /> Running…
           </template>

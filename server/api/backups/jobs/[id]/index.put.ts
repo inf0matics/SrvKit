@@ -3,6 +3,7 @@ import { parseJobInput, publicJob, refuseJobField } from '../../../../utils/back
 import { JOB_REFUSALS } from '../../../../../lib/jobRefusals.ts'
 import { registerJob, unregisterJob } from '../../../../utils/watcher.ts'
 import { registerCron, unregisterCron, usesCron } from '../../../../utils/scheduler.ts'
+import { syncScheduleSince } from '../../../../utils/overdue.ts'
 
 export default defineEventHandler(async (event) => {
   const id = getRouterParam(event, 'id')!
@@ -23,6 +24,7 @@ export default defineEventHandler(async (event) => {
   store().updateJob(id, input)
   store().setJobActive(id, true)
   const job = store().getJob(id)!
+  syncScheduleSince(existing, job)
 
   // Route activation to the job's trigger: cron schedule or filewatcher.
   if (usesCron(job)) {
